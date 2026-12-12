@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { LogIn, ShieldCheck, Sparkles, UserPlus } from "lucide-react";
+import { LogIn, Sparkles, UserPlus } from "lucide-react";
 import { GALogo } from "@/components/GALogo";
+import { GoogleIcon } from "@/components/GoogleIcon";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -71,7 +72,7 @@ export function AuthGate({ subtitle }: { subtitle?: string }) {
         </h1>
         <p className="text-sm text-[var(--ga-text-muted)] max-w-xs">
           {subtitle ??
-            "Entra com a tua conta para criar salas, guardar baralhos e acompanhar as tuas vitórias."}
+            "Entra com a tua conta para guardar win streaks e baralhos personalizados."}
         </p>
       </div>
 
@@ -84,7 +85,7 @@ export function AuthGate({ subtitle }: { subtitle?: string }) {
             disabled={submitting}
             onClick={handleGoogle}
           >
-            <ShieldCheck className="w-4 h-4 text-[var(--ga-accent)]" />
+            <GoogleIcon size={18} />
             Continuar com Google
           </Button>
 

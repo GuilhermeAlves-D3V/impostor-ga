@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { Check, CheckCircle2, SkipForward, Vote } from "lucide-react";
-import { finalizeVoting, submitVote } from "@/lib/room-service";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
+import { finalizeVoting, submitVote } from "@/lib/room-service";
 import type { RoomDoc, VoteReceiptDoc } from "@/types/game";
 
 interface VotingViewProps {
@@ -20,7 +21,7 @@ export function VotingView({
   receipts,
   myVoteTargetId,
 }: VotingViewProps) {
-  const isLeader = room.leaderId === currentUserId;
+  const isModerator = room.moderatorId === currentUserId;
   const currentPlayer = room.players.find((p) => p.userId === currentUserId);
   const canVote = Boolean(currentPlayer?.isAlive);
   const alivePlayers = room.players.filter((p) => p.isAlive);
@@ -60,7 +61,7 @@ export function VotingView({
   }
 
   async function handleCloseVoting() {
-    if (!isLeader || busy) return;
+    if (!isModerator || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -107,16 +108,21 @@ export function VotingView({
             return (
               <span
                 key={player.userId}
-                className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-[var(--ga-radius)] border ${
+                className={`inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-[var(--ga-radius)] border ${
                   done
                     ? "bg-[var(--ga-success)]/15 border-[var(--ga-success)]/40 text-[var(--ga-text)]"
                     : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)] text-[var(--ga-text-muted)]"
                 }`}
               >
+                <AnimalAvatar
+                  avatarUrl={player.avatarUrl}
+                  username={player.username}
+                  size={18}
+                />
                 {done && (
                   <CheckCircle2 className="w-3 h-3 text-[var(--ga-success)]" />
                 )}
-                {player.username}
+                <span>{player.username}</span>
               </span>
             );
           })}
@@ -145,14 +151,21 @@ export function VotingView({
                     key={player.userId}
                     type="button"
                     onClick={() => setSelectedTarget(player.userId)}
-                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-[var(--ga-radius)] border text-left text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                    className={`w-full min-h-[48px] px-3 py-2 rounded-[var(--ga-radius)] border text-left text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
                       active
                         ? "bg-[var(--ga-accent-soft)]/60 border-[var(--ga-accent)] text-[var(--ga-text)]"
                         : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)] text-[var(--ga-text)] hover:border-[var(--ga-accent)]"
                     }`}
                   >
-                    <span>{player.username}</span>
-                    {active && <Check className="w-4 h-4 text-[var(--ga-accent)]" />}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AnimalAvatar
+                        avatarUrl={player.avatarUrl}
+                        username={player.username}
+                        size={30}
+                      />
+                      <span className="truncate">{player.username}</span>
+                    </div>
+                    {active && <Check className="w-4 h-4 text-[var(--ga-accent)] shrink-0" />}
                   </button>
                 );
               })}
@@ -200,14 +213,14 @@ export function VotingView({
             A Aguardar Votos
           </CardTitle>
           <p className="text-sm text-[var(--ga-text-muted)]">
-            {currentPlayer?.isLeader && !room.settings.leaderIsPlaying
-              ? "Como Mestre da Sala, podes encerrar a votação quando todos tiverem votado."
+            {isModerator && !room.settings.leaderIsPlaying
+              ? "Como Moderador da ronda, podes encerrar a votação quando todos tiverem votado."
               : "Foste eliminado anteriormente. Aguarda o resultado desta votação."}
           </p>
         </Card>
       )}
 
-      {isLeader && (
+      {isModerator && (
         <Button
           type="button"
           variant="secondary"

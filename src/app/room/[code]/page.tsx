@@ -5,12 +5,12 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { collection, doc, onSnapshot } from "firebase/firestore";
 import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
-import { AuthGate } from "@/components/AuthGate";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
 import { ClueRoundView } from "@/components/room/ClueRoundView";
 import { GameOverView } from "@/components/room/GameOverView";
 import { LastGuessView } from "@/components/room/LastGuessView";
 import { LobbyView } from "@/components/room/LobbyView";
+import { ModeratorElectionView } from "@/components/room/ModeratorElectionView";
 import { RoleAssignmentView } from "@/components/room/RoleAssignmentView";
 import { VotingView } from "@/components/room/VotingView";
 import { Button } from "@/components/ui/Button";
@@ -18,12 +18,15 @@ import { Card, CardTitle } from "@/components/ui/Card";
 import { useAuth } from "@/context/AuthContext";
 import { getFirebaseDb } from "@/lib/firebase";
 import {
+  finalizeModeratorElection,
   finalizeVoting,
   joinRoom,
   resolveSubmittedLastGuess,
 } from "@/lib/room-service";
 import type {
   LastGuessDoc,
+  ModNominationDoc,
+  ModVoteDoc,
   PlayerSecret,
   RoomDoc,
   VoteDoc,
@@ -43,13 +46,17 @@ export default function RoomPage() {
   const [secret, setSecret] = useState<PlayerSecret | null>(null);
   const [receipts, setReceipts] = useState<VoteReceiptDoc[]>([]);
   const [myVoteTargetId, setMyVoteTargetId] = useState<string | null>(null);
+  const [modNominations, setModNominations] = useState<ModNominationDoc[]>([]);
+  const [modVotes, setModVotes] = useState<ModVoteDoc[]>([]);
 
   const autoJoinAttemptedRef = useRef<string | null>(null);
   const voteFinalizeLockRef = useRef<string | null>(null);
   const guessResolveLockRef = useRef<string | null>(null);
+  const modElectionLockRef = useRef<string | null>(null);
 
   const userId = firebaseUser?.uid ?? null;
   const username = profile?.username ?? "Jogador";
+  const avatarUrl = profile?.avatarUrl ?? null;
 
   // Subscribe to public room document
   useEffect(() => {
@@ -85,12 +92,12 @@ export default function RoomPage() {
     if (autoJoinAttemptedRef.current === attemptKey) return;
     autoJoinAttemptedRef.current = attemptKey;
 
-    joinRoom(room.roomCode, userId, username).catch((err) => {
+    joinRoom(room.roomCode, userId, username, avatarUrl).catch((err) => {
       setRoomError(
         err instanceof Error ? err.message : "Não foi possível entrar na sala."
       );
     });
-  }, [profile, room, userId, username]);
+  }, [avatarUrl, profile, room, userId, username]);
 
   // Subscribe to player's own private secret
   useEffect(() => {
@@ -152,9 +159,62 @@ export default function RoomPage() {
     };
   }, [configured, room, roomCode, userId]);
 
-  // Leader auto-tally when all alive players have voted
+  // Subscribe to modNominations in GAME_OVER
   useEffect(() => {
-    if (!room || !userId || room.leaderId !== userId) return;
+    if (!configured || !userId || !roomCode || !room) return;
+    if (
+      room.status !== "GAME_OVER" ||
+      room.gameMode !== "MODERATOR" ||
+      !room.playerIds.includes(userId)
+    ) {
+      setModNominations([]);
+      return;
+    }
+
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const unsub = onSnapshot(
+      collection(db, "rooms", roomCode, "modNominations"),
+      (snap) => {
+        const list: ModNominationDoc[] = [];
+        snap.forEach((d) => list.push(d.data() as ModNominationDoc));
+        setModNominations(list);
+      }
+    );
+
+    return () => unsub();
+  }, [configured, room, roomCode, userId]);
+
+  // Subscribe to modVotes in MODERATOR_ELECTION
+  useEffect(() => {
+    if (!configured || !userId || !roomCode || !room) return;
+    if (
+      room.status !== "MODERATOR_ELECTION" ||
+      !room.playerIds.includes(userId)
+    ) {
+      setModVotes([]);
+      return;
+    }
+
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const unsub = onSnapshot(
+      collection(db, "rooms", roomCode, "modVotes"),
+      (snap) => {
+        const list: ModVoteDoc[] = [];
+        snap.forEach((d) => list.push(d.data() as ModVoteDoc));
+        setModVotes(list);
+      }
+    );
+
+    return () => unsub();
+  }, [configured, room, roomCode, userId]);
+
+  // Moderator auto-tally when all alive players have voted
+  useEffect(() => {
+    if (!room || !userId || room.moderatorId !== userId) return;
     if (room.status !== "VOTING") return;
 
     const aliveIds = room.players.filter((p) => p.isAlive).map((p) => p.userId);
@@ -177,10 +237,10 @@ export default function RoomPage() {
     });
   }, [receipts, room, userId]);
 
-  // Leader listens for Last Guess submission and resolves automatically
+  // Moderator listens for Last Guess submission and resolves automatically
   useEffect(() => {
     if (!configured || !room || !userId) return;
-    if (room.leaderId !== userId || room.status !== "IMPOSTOR_LAST_GUESS") {
+    if (room.moderatorId !== userId || room.status !== "IMPOSTOR_LAST_GUESS") {
       return;
     }
 
@@ -210,23 +270,40 @@ export default function RoomPage() {
     return () => unsub();
   }, [configured, room, userId]);
 
+  // Authority auto-finalizes MODERATOR_ELECTION once all room players have voted
+  useEffect(() => {
+    if (!room || !userId) return;
+    if (room.leaderId !== userId && room.moderatorId !== userId) return;
+    if (room.status !== "MODERATOR_ELECTION") return;
+    if (room.playerIds.length === 0) return;
+
+    const activeVoters = new Set(
+      modVotes
+        .filter((v) => v.matchId === room.matchId)
+        .map((v) => v.voterId)
+    );
+    const allVoted = room.playerIds.every((id) => activeVoters.has(id));
+    if (!allVoted) return;
+
+    const lockKey = `mod-election:${room.matchId}:${room.modElectionCandidates.join(",")}`;
+    if (modElectionLockRef.current === lockKey) return;
+    modElectionLockRef.current = lockKey;
+
+    finalizeModeratorElection(room.roomCode).catch(() => {
+      modElectionLockRef.current = null;
+    });
+  }, [modVotes, room, userId]);
+
   if (!configured) {
     return <FirebaseSetupNotice />;
   }
 
-  if (authLoading) {
+  if (authLoading || !firebaseUser || !profile) {
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-[var(--ga-text-muted)]">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
+        <span>A preparar a tua sessão...</span>
       </div>
-    );
-  }
-
-  if (!firebaseUser) {
-    return (
-      <AuthGate
-        subtitle={`Inicia sessão para entrar na sala ${roomCode}.`}
-      />
     );
   }
 
@@ -236,7 +313,9 @@ export default function RoomPage() {
         <div className="flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-[var(--ga-danger)] shrink-0 mt-0.5" />
           <div>
-            <CardTitle subtitle={`A sala "${roomCode}" não existe ou foi fechada pelo Party Leader.`}>
+            <CardTitle
+              subtitle={`A sala "${roomCode}" não existe ou foi fechada pelo anfitrião.`}
+            >
               Sala não encontrada
             </CardTitle>
             <Link href="/">
@@ -288,7 +367,7 @@ export default function RoomPage() {
         <LobbyView
           room={room}
           currentUserId={firebaseUser.uid}
-          userDecks={profile?.customDecks ?? []}
+          userDecks={profile.customDecks}
           onLeftRoom={() => router.push("/")}
         />
       );
@@ -316,7 +395,23 @@ export default function RoomPage() {
     case "IMPOSTOR_LAST_GUESS":
       return <LastGuessView room={room} currentUserId={firebaseUser.uid} />;
     case "GAME_OVER":
-      return <GameOverView room={room} currentUserId={firebaseUser.uid} />;
+      return (
+        <GameOverView
+          room={room}
+          currentUserId={firebaseUser.uid}
+          currentUsername={profile.username}
+          currentAvatarUrl={profile.avatarUrl}
+          modNominations={modNominations}
+        />
+      );
+    case "MODERATOR_ELECTION":
+      return (
+        <ModeratorElectionView
+          room={room}
+          currentUserId={firebaseUser.uid}
+          modVotes={modVotes}
+        />
+      );
     default:
       return null;
   }

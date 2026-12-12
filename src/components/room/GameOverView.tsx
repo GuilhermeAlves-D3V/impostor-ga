@@ -1,16 +1,40 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RotateCcw, Shield, Skull, Sparkles, Trophy } from "lucide-react";
-import { resetToLobby } from "@/lib/room-service";
-import { recordMatchStats } from "@/lib/user-service";
+import {
+  Crown,
+  Hand,
+  Play,
+  RotateCcw,
+  Shield,
+  Skull,
+  Sparkles,
+  Trophy,
+  Vote,
+} from "lucide-react";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
-import type { GameOverReason, PlayerRole, RoomDoc } from "@/types/game";
+import { getNextRotatedModerator } from "@/lib/game-engine";
+import {
+  proceedToNextModeratorRound,
+  resetToLobby,
+  toggleModNomination,
+} from "@/lib/room-service";
+import { recordMatchStats } from "@/lib/user-service";
+import type {
+  GameOverReason,
+  ModNominationDoc,
+  PlayerRole,
+  RoomDoc,
+} from "@/types/game";
 
 interface GameOverViewProps {
   room: RoomDoc;
   currentUserId: string;
+  currentUsername: string;
+  currentAvatarUrl: string | null;
+  modNominations: ModNominationDoc[];
 }
 
 const REASON_LABELS: Record<GameOverReason, string> = {
@@ -24,18 +48,27 @@ const REASON_LABELS: Record<GameOverReason, string> = {
   CHAOS_ALL_IMPOSTORS: "Evento Caos: Todos os jogadores eram Impostores!",
   CHAOS_ZERO_IMPOSTORS:
     "Evento Caos: Não havia nenhum Impostor nesta ronda!",
-  ENDED_BY_LEADER: "Partida encerrada manualmente pelo Party Leader.",
+  ENDED_BY_LEADER: "Partida encerrada manualmente.",
 };
 
 const ROLE_LABELS: Record<PlayerRole, string> = {
   CIVIL: "Civil",
   IMPOSTOR: "Impostor",
-  LEADER_MOD: "Mestre",
+  LEADER_MOD: "Moderador",
 };
 
-export function GameOverView({ room, currentUserId }: GameOverViewProps) {
+export function GameOverView({
+  room,
+  currentUserId,
+  currentUsername,
+  currentAvatarUrl,
+  modNominations,
+}: GameOverViewProps) {
   const revealed = room.revealedData;
   const isLeader = room.leaderId === currentUserId;
+  const isModerator = room.moderatorId === currentUserId;
+  const isAuthority = isLeader || isModerator;
+
   const [busy, setBusy] = useState(false);
   const recordedRef = useRef<string | null>(null);
 
@@ -43,9 +76,7 @@ export function GameOverView({ room, currentUserId }: GameOverViewProps) {
     if (!revealed) return;
     if (recordedRef.current === revealed.matchId) return;
     recordedRef.current = revealed.matchId;
-    recordMatchStats(currentUserId, revealed).catch(() => {
-      // Non-blocking stats update
-    });
+    recordMatchStats(currentUserId, revealed).catch(() => {});
   }, [currentUserId, revealed]);
 
   if (!revealed) {
@@ -58,6 +89,17 @@ export function GameOverView({ room, currentUserId }: GameOverViewProps) {
       </Card>
     );
   }
+
+  const activeNominations = modNominations.filter(
+    (n) => n.matchId === room.matchId && room.playerIds.includes(n.userId)
+  );
+  const nominatedIds = activeNominations.map((n) => n.userId);
+  const amINominated = nominatedIds.includes(currentUserId);
+
+  const nextRotatedId = getNextRotatedModerator(room.players, room.moderatorId);
+  const nextRotatedPlayer = room.players.find(
+    (p) => p.userId === nextRotatedId
+  );
 
   const winnerTitle =
     revealed.winner === "CIVILS"
@@ -73,8 +115,35 @@ export function GameOverView({ room, currentUserId }: GameOverViewProps) {
       ? "border-[var(--ga-danger)] bg-[var(--ga-danger)]/10"
       : "border-[var(--ga-border)] bg-[var(--ga-surface)]";
 
+  async function handleToggleNomination() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await toggleModNomination({
+        roomCode: room.roomCode,
+        matchId: room.matchId,
+        userId: currentUserId,
+        username: currentUsername,
+        avatarUrl: currentAvatarUrl,
+        currentlyNominated: amINominated,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProceedModerator() {
+    if (!isAuthority || busy) return;
+    setBusy(true);
+    try {
+      await proceedToNextModeratorRound(room, nominatedIds);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleBackToLobby() {
-    if (!isLeader || busy) return;
+    if (!isAuthority || busy) return;
     setBusy(true);
     try {
       await resetToLobby(room.roomCode, room.players);
@@ -160,26 +229,34 @@ export function GameOverView({ room, currentUserId }: GameOverViewProps) {
         <CardTitle>Revelação dos Papéis</CardTitle>
         <ul className="flex flex-col gap-2">
           {revealed.players.map((p) => {
+            const roomPlayer = room.players.find((rp) => rp.userId === p.userId);
             const isImp = p.role === "IMPOSTOR";
             return (
               <li
                 key={p.userId}
-                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--ga-radius)] border ${
+                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--ga-radius)] border ${
                   isImp
                     ? "bg-[var(--ga-danger)]/10 border-[var(--ga-danger)]/40"
                     : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)]"
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  {isImp ? (
-                    <Skull className="w-4 h-4 text-[var(--ga-danger)] shrink-0" />
-                  ) : (
-                    <Shield className="w-4 h-4 text-[var(--ga-accent)] shrink-0" />
-                  )}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <AnimalAvatar
+                    avatarUrl={roomPlayer?.avatarUrl}
+                    username={p.username}
+                    size={30}
+                  />
                   <div className="min-w-0">
-                    <div className="text-sm font-medium truncate">
-                      {p.username}
-                      {p.userId === currentUserId ? " (Tu)" : ""}
+                    <div className="text-sm font-medium truncate flex items-center gap-1.5">
+                      {isImp ? (
+                        <Skull className="w-3.5 h-3.5 text-[var(--ga-danger)] shrink-0" />
+                      ) : (
+                        <Shield className="w-3.5 h-3.5 text-[var(--ga-accent)] shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {p.username}
+                        {p.userId === currentUserId ? " (Tu)" : ""}
+                      </span>
                     </div>
                     {p.word && (
                       <div className="text-[11px] text-[var(--ga-text-muted)]">
@@ -190,7 +267,7 @@ export function GameOverView({ room, currentUserId }: GameOverViewProps) {
                 </div>
 
                 <span
-                  className={`text-[11px] font-mono-ga uppercase font-semibold px-2 py-0.5 rounded ${
+                  className={`text-[11px] font-mono-ga uppercase font-semibold px-2 py-0.5 rounded shrink-0 ${
                     isImp
                       ? "bg-[var(--ga-danger)] text-white"
                       : "bg-[var(--ga-surface)] border border-[var(--ga-border)] text-[var(--ga-text-muted)]"
@@ -204,20 +281,98 @@ export function GameOverView({ room, currentUserId }: GameOverViewProps) {
         </ul>
       </Card>
 
-      {isLeader ? (
+      {room.gameMode === "MODERATOR" && (
+        <Card accent>
+          <div className="flex items-center gap-2 mb-2">
+            <Crown className="w-4 h-4 text-[var(--ga-warning)]" />
+            <h3 className="font-display text-base font-bold">
+              Próximo Moderador
+            </h3>
+          </div>
+
+          <p className="text-xs text-[var(--ga-text-muted)] mb-3">
+            {activeNominations.length === 0
+              ? `Sem candidaturas, roda automaticamente para ${nextRotatedPlayer?.username ?? "o próximo jogador"}.`
+              : activeNominations.length === 1
+              ? `${activeNominations[0]!.username} candidatou-se e assume a moderação na próxima ronda.`
+              : `Há ${activeNominations.length} candidatos! Ao avançar, a sala vota para escolher o Moderador.`}
+          </p>
+
+          {activeNominations.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {activeNominations.map((nom) => (
+                <span
+                  key={nom.userId}
+                  className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-[var(--ga-radius)] bg-[var(--ga-accent-soft)]/50 border border-[var(--ga-accent)] text-[var(--ga-text)]"
+                >
+                  <AnimalAvatar
+                    avatarUrl={nom.avatarUrl}
+                    username={nom.username}
+                    size={20}
+                  />
+                  {nom.username}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <Button
+              type="button"
+              variant={amINominated ? "secondary" : "primary"}
+              fullWidth
+              disabled={busy}
+              onClick={handleToggleNomination}
+            >
+              <Hand className="w-4 h-4" />
+              {amINominated
+                ? "Retirar Candidatura a Moderador"
+                : "Quero ser o Moderador!"}
+            </Button>
+
+            {isAuthority && (
+              <Button
+                type="button"
+                size="lg"
+                variant="secondary"
+                fullWidth
+                disabled={busy}
+                onClick={handleProceedModerator}
+              >
+                {activeNominations.length >= 2 ? (
+                  <>
+                    <Vote className="w-5 h-5" />
+                    Iniciar Votação de Moderador ({activeNominations.length})
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-5 h-5" />
+                    {activeNominations.length === 1
+                      ? `Avançar com ${activeNominations[0]!.username} a Moderador`
+                      : `Próxima Ronda (${nextRotatedPlayer?.username ?? "Rodar"})`}
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {isAuthority ? (
         <Button
           type="button"
           size="lg"
+          variant={room.gameMode === "MODERATOR" ? "ghost" : "primary"}
           fullWidth
           disabled={busy}
           onClick={handleBackToLobby}
         >
           <RotateCcw className="w-5 h-5" />
-          Nova Ronda (Voltar ao Lobby)
+          Voltar ao Lobby
         </Button>
       ) : (
         <div className="text-center text-xs text-[var(--ga-text-muted)] py-2">
-          A aguardar que o Party Leader inicie uma nova ronda...
+          A aguardar o próximo passo do anfitrião/moderador...
         </div>
       )}
     </div>

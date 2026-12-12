@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model — Jogo do Impostor (Firebase Spark Tier)
+// Assumed Data Model — Jogo do Impostor v2 (Firebase Spark Tier)
 // ===============================================================
 //
 // Collection: users
@@ -13,7 +13,8 @@ rules_version = '2';
 //   - avatarUrl: string | null (required, <= 2048 chars if string)
 //   - customDecks: list (required, <= 50 items)
 //   - stats: map (required, keys: matchesPlayed, civilWins, impostorWins,
-//                 impostorGuessesCorrect, timesVotedOutAsCivil; non-negative ints)
+//                 impostorGuessesCorrect, timesVotedOutAsCivil,
+//                 currentWinStreak, bestWinStreak; non-negative ints)
 //   - recordedMatchIds: list (required, <= 500 items)
 //
 // Collection: usernames
@@ -25,9 +26,14 @@ rules_version = '2';
 // Document ID: {roomCode} (3..16 chars)
 // Fields:
 //   - roomCode: string (required, immutable, == roomCode)
+//   - roomName: string (required, 1..60 chars)
+//   - gameMode: string (required, enum: CATEGORIES | MODERATOR)
 //   - leaderId: string (required, immutable, == creator uid)
+//   - moderatorId: string (required, mutable, 1..128 chars)
+//   - modElectionCandidates: list (required, <= 30 items)
 //   - status: string (required, enum: LOBBY | ROLE_ASSIGNMENT | CLUE_ROUND |
-//                                      VOTING | IMPOSTOR_LAST_GUESS | GAME_OVER)
+//                                      VOTING | IMPOSTOR_LAST_GUESS | GAME_OVER |
+//                                      MODERATOR_ELECTION)
 //   - matchId: string (required, <= 128 chars)
 //   - roundNumber: int (required, 0..1000)
 //   - voteRound: int (required, 0..1000)
@@ -84,6 +90,23 @@ rules_version = '2';
 //   - guess: string (required, 1..100 chars)
 //   - submittedAt: int | timestamp (required)
 //
+// Subcollection: rooms/{roomCode}/modNominations
+// Document ID: {userId}
+// Fields:
+//   - userId: string (required, immutable, == request.auth.uid, 1..128 chars)
+//   - username: string (required, 1..32 chars)
+//   - avatarUrl: string | null (required, <= 2048 chars if string)
+//   - matchId: string (required, == room.matchId, 1..128 chars)
+//   - nominatedAt: int | timestamp (required)
+//
+// Subcollection: rooms/{roomCode}/modVotes
+// Document ID: {voterId}
+// Fields:
+//   - voterId: string (required, immutable, == request.auth.uid, 1..128 chars)
+//   - candidateId: string (required, in room.modElectionCandidates, 1..128 chars)
+//   - matchId: string (required, == room.matchId, 1..128 chars)
+//   - votedAt: int | timestamp (required)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -108,11 +131,6 @@ service cloud.firestore {
     function uidUnchanged() {
       return !('uid' in request.resource.data) ||
         request.resource.data.uid == request.auth.uid;
-    }
-
-    function uidNotModified() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == resource.data.uid;
     }
 
     function hasRequiredFields(fields) {
@@ -155,10 +173,17 @@ service cloud.firestore {
       return get(roomPath(roomCode));
     }
 
-    function isRoomLeader(roomCode) {
+    function isRoomModerator(roomCode) {
       return isAuthenticated() &&
         roomExists(roomCode) &&
-        getRoom(roomCode).data.leaderId == request.auth.uid;
+        getRoom(roomCode).data.moderatorId == request.auth.uid;
+    }
+
+    function isRoomAuthority(roomCode) {
+      return isAuthenticated() &&
+        roomExists(roomCode) &&
+        (getRoom(roomCode).data.moderatorId == request.auth.uid ||
+         getRoom(roomCode).data.leaderId == request.auth.uid);
     }
 
     function isRoomPlayer(roomCode) {
@@ -178,20 +203,26 @@ service cloud.firestore {
           'civilWins',
           'impostorWins',
           'impostorGuessesCorrect',
-          'timesVotedOutAsCivil'
+          'timesVotedOutAsCivil',
+          'currentWinStreak',
+          'bestWinStreak'
         ]) &&
         stats.keys().hasOnly([
           'matchesPlayed',
           'civilWins',
           'impostorWins',
           'impostorGuessesCorrect',
-          'timesVotedOutAsCivil'
+          'timesVotedOutAsCivil',
+          'currentWinStreak',
+          'bestWinStreak'
         ]) &&
         stats.matchesPlayed is int && stats.matchesPlayed >= 0 &&
         stats.civilWins is int && stats.civilWins >= 0 &&
         stats.impostorWins is int && stats.impostorWins >= 0 &&
         stats.impostorGuessesCorrect is int && stats.impostorGuessesCorrect >= 0 &&
-        stats.timesVotedOutAsCivil is int && stats.timesVotedOutAsCivil >= 0;
+        stats.timesVotedOutAsCivil is int && stats.timesVotedOutAsCivil >= 0 &&
+        stats.currentWinStreak is int && stats.currentWinStreak >= 0 &&
+        stats.bestWinStreak is int && stats.bestWinStreak >= 0;
     }
 
     function isValidUser(data, userId) {
@@ -293,7 +324,12 @@ service cloud.firestore {
           'eliminatedRole',
           'message'
         ]) &&
-        banner.type in ['ELIMINATED', 'TIE_OR_SKIP', 'IMPOSTOR_ELIMINATED_CONTINUE'] &&
+        banner.type in [
+          'ELIMINATED',
+          'TIE_OR_SKIP',
+          'IMPOSTOR_ELIMINATED_CONTINUE',
+          'MODERATOR_ELECTED'
+        ] &&
         isValidNullableString(banner.eliminatedUserId, 128) &&
         isValidNullableString(banner.eliminatedUsername, 32) &&
         (banner.eliminatedRole == null || banner.eliminatedRole in ['CIVIL', 'IMPOSTOR']) &&
@@ -356,7 +392,11 @@ service cloud.firestore {
       return isValidString(roomCode, 3, 16) &&
         hasOnlyAllowedFields([
           'roomCode',
+          'roomName',
+          'gameMode',
           'leaderId',
+          'moderatorId',
+          'modElectionCandidates',
           'status',
           'matchId',
           'roundNumber',
@@ -374,7 +414,11 @@ service cloud.firestore {
         ]) &&
         hasRequiredFields([
           'roomCode',
+          'roomName',
+          'gameMode',
           'leaderId',
+          'moderatorId',
+          'modElectionCandidates',
           'status',
           'matchId',
           'roundNumber',
@@ -391,14 +435,19 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         data.roomCode == roomCode &&
+        isValidString(data.roomName, 1, 60) &&
+        data.gameMode in ['CATEGORIES', 'MODERATOR'] &&
         isValidString(data.leaderId, 1, 128) &&
+        isValidString(data.moderatorId, 1, 128) &&
+        isValidList(data.modElectionCandidates, 30) &&
         data.status in [
           'LOBBY',
           'ROLE_ASSIGNMENT',
           'CLUE_ROUND',
           'VOTING',
           'IMPOSTOR_LAST_GUESS',
-          'GAME_OVER'
+          'GAME_OVER',
+          'MODERATOR_ELECTION'
         ] &&
         isValidString(data.matchId, 0, 128) &&
         data.roundNumber is int && data.roundNumber >= 0 && data.roundNumber <= 1000 &&
@@ -524,6 +573,56 @@ service cloud.firestore {
         isValidTimestampOrMillis(data.submittedAt);
     }
 
+    function isValidModNomination(data, roomCode) {
+      return roomExists(roomCode) &&
+        getRoom(roomCode).data.status == 'GAME_OVER' &&
+        hasOnlyAllowedFields([
+          'userId',
+          'username',
+          'avatarUrl',
+          'matchId',
+          'nominatedAt'
+        ]) &&
+        hasRequiredFields([
+          'userId',
+          'username',
+          'avatarUrl',
+          'matchId',
+          'nominatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        data.userId == request.auth.uid &&
+        isValidString(data.username, 1, 32) &&
+        isValidNullableString(data.avatarUrl, 2048) &&
+        isValidString(data.matchId, 1, 128) &&
+        data.matchId == getRoom(roomCode).data.matchId &&
+        isValidTimestampOrMillis(data.nominatedAt);
+    }
+
+    function isValidModVote(data, roomCode) {
+      return roomExists(roomCode) &&
+        getRoom(roomCode).data.status == 'MODERATOR_ELECTION' &&
+        hasOnlyAllowedFields([
+          'voterId',
+          'candidateId',
+          'matchId',
+          'votedAt'
+        ]) &&
+        hasRequiredFields([
+          'voterId',
+          'candidateId',
+          'matchId',
+          'votedAt'
+        ]) &&
+        isValidString(data.voterId, 1, 128) &&
+        data.voterId == request.auth.uid &&
+        isValidString(data.candidateId, 1, 128) &&
+        data.candidateId in getRoom(roomCode).data.modElectionCandidates &&
+        isValidString(data.matchId, 1, 128) &&
+        data.matchId == getRoom(roomCode).data.matchId &&
+        isValidTimestampOrMillis(data.votedAt);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -556,6 +655,7 @@ service cloud.firestore {
         isValidRoom(request.resource.data, roomCode) &&
         request.resource.data.roomCode == roomCode &&
         request.resource.data.leaderId == request.auth.uid &&
+        request.resource.data.moderatorId == request.auth.uid &&
         request.resource.data.status == 'LOBBY' &&
         request.auth.uid in request.resource.data.playerIds &&
         request.resource.data.revealedData == null;
@@ -565,8 +665,9 @@ service cloud.firestore {
         areImmutableFieldsUnchanged(['roomCode', 'leaderId', 'createdAt']) &&
         (request.resource.data.status == 'GAME_OVER' || request.resource.data.revealedData == null) &&
         (
-          // Case A: Room leader updates room state
+          // Case A: Room leader or active moderator updates room state
           resource.data.leaderId == request.auth.uid ||
+          resource.data.moderatorId == request.auth.uid ||
 
           // Case B: Player joins or leaves in LOBBY
           (
@@ -599,29 +700,29 @@ service cloud.firestore {
       // 4. Strictly private per-player secret (role & secret word)
       match /secrets/{userId} {
         allow read: if isOwner(userId);
-        allow create, update: if isRoomLeader(roomCode) &&
+        allow create, update: if isRoomModerator(roomCode) &&
           isValidPlayerSecret(request.resource.data);
-        allow delete: if isRoomLeader(roomCode);
+        allow delete: if isRoomModerator(roomCode);
       }
 
-      // 5. Leader-only round state (secret words & role assignments)
+      // 5. Moderator-only round state (secret words & role assignments)
       match /private/{docId} {
-        allow read: if isRoomLeader(roomCode);
-        allow create, update: if isRoomLeader(roomCode) &&
+        allow read: if isRoomModerator(roomCode);
+        allow create, update: if isRoomModerator(roomCode) &&
           isValidPrivateRoundState(request.resource.data);
-        allow delete: if isRoomLeader(roomCode);
+        allow delete: if isRoomModerator(roomCode);
       }
 
-      // 6. Private ballots (readable only by the voter or the room leader)
+      // 6. Private ballots (readable only by the voter or the active moderator)
       match /votes/{voterId} {
         allow read: if isAuthenticated() &&
-          (request.auth.uid == voterId || isRoomLeader(roomCode));
+          (request.auth.uid == voterId || isRoomModerator(roomCode));
         allow create: if isOwner(voterId) &&
           isValidVote(request.resource.data, roomCode);
         allow update: if isOwner(voterId) &&
           isValidVote(request.resource.data, roomCode) &&
           areImmutableFieldsUnchanged(['voterId']);
-        allow delete: if isRoomLeader(roomCode);
+        allow delete: if isRoomAuthority(roomCode);
       }
 
       // 7. Public participation receipts (without targetId)
@@ -632,19 +733,45 @@ service cloud.firestore {
         allow update: if isOwner(voterId) &&
           isValidVoteReceipt(request.resource.data, roomCode) &&
           areImmutableFieldsUnchanged(['voterId']);
-        allow delete: if isRoomLeader(roomCode);
+        allow delete: if isRoomAuthority(roomCode);
       }
 
       // 8. Eliminated impostor's last guess
       match /guesses/{matchId} {
-        allow read: if isAuthenticated() &&
-          (isRoomLeader(roomCode) || resource.data.userId == request.auth.uid);
+        allow read: if isRoomModerator(roomCode) ||
+          (isAuthenticated() && resource.data.userId == request.auth.uid);
         allow create: if isAuthenticated() &&
           isValidLastGuess(request.resource.data, roomCode, matchId);
         allow update: if isAuthenticated() &&
           isValidLastGuess(request.resource.data, roomCode, matchId) &&
           areImmutableFieldsUnchanged(['matchId', 'userId']);
-        allow delete: if isRoomLeader(roomCode);
+        allow delete: if isRoomAuthority(roomCode);
+      }
+
+      // 9. Post-match moderator nominations
+      match /modNominations/{userId} {
+        allow read: if isRoomPlayer(roomCode);
+        allow create: if isOwner(userId) &&
+          isRoomPlayer(roomCode) &&
+          isValidModNomination(request.resource.data, roomCode);
+        allow update: if isOwner(userId) &&
+          isRoomPlayer(roomCode) &&
+          isValidModNomination(request.resource.data, roomCode) &&
+          areImmutableFieldsUnchanged(['userId']);
+        allow delete: if isOwner(userId) || isRoomAuthority(roomCode);
+      }
+
+      // 10. Moderator election ballots
+      match /modVotes/{voterId} {
+        allow read: if isRoomPlayer(roomCode);
+        allow create: if isOwner(voterId) &&
+          isRoomPlayer(roomCode) &&
+          isValidModVote(request.resource.data, roomCode);
+        allow update: if isOwner(voterId) &&
+          isRoomPlayer(roomCode) &&
+          isValidModVote(request.resource.data, roomCode) &&
+          areImmutableFieldsUnchanged(['voterId']);
+        allow delete: if isRoomAuthority(roomCode);
       }
     }
 

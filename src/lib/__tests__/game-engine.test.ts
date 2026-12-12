@@ -1,24 +1,29 @@
 import { describe, expect, it } from "vitest";
+import { generateRandomAnimalIdentity } from "@/data/animals";
 import {
   DEFAULT_ROOM_SETTINGS,
   assignRoundRoles,
+  computeNextUserStats,
   computePlayerStatDelta,
   generateRoomCode,
   getMaxImpostors,
+  getNextRotatedModerator,
   isGuessCorrect,
   normalizeWord,
   resolveLastGuess,
   resolvePostVoteState,
   sanitizeSettings,
+  tallyModeratorElection,
   tallyVotes,
   validateRoomStart,
 } from "@/lib/game-engine";
-import type { RoomPlayer, RoomSettings, WordPair } from "@/types/game";
+import type { RoomPlayer, RoomSettings, UserStats, WordPair } from "@/types/game";
 
 function makePlayers(count: number): RoomPlayer[] {
   return Array.from({ length: count }, (_, idx) => ({
     userId: `u${idx + 1}`,
     username: `Jogador ${idx + 1}`,
+    avatarUrl: `animal:fox`,
     isLeader: idx === 0,
     isAlive: true,
     hasVoted: false,
@@ -30,6 +35,12 @@ describe("game-engine", () => {
   it("generates 4-char uppercase room codes without ambiguous chars", () => {
     const code = generateRoomCode(() => 0.25);
     expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}$/);
+  });
+
+  it("generates random animal guest identities with cartoon avatar url", () => {
+    const foxIdentity = generateRandomAnimalIdentity(() => 0);
+    expect(foxIdentity.avatarUrl).toBe("animal:fox");
+    expect(foxIdentity.username).toMatch(/^Raposa /);
   });
 
   it("normalizes accents, case, and whitespace for last guess", () => {
@@ -87,7 +98,7 @@ describe("game-engine", () => {
     expect(sameWord.ok).toBe(false);
   });
 
-  it("assigns roles properly in Leader Player vs Leader Mod and Infiltrated vs Blind modes", () => {
+  it("assigns roles properly in Leader Player vs rotated Moderator and Infiltrated vs Blind modes", () => {
     const pairs: WordPair[] = [{ civil: "Café", impostor: "Chá" }];
     const players = makePlayers(4);
 
@@ -113,10 +124,11 @@ describe("game-engine", () => {
       false
     );
 
-    // Leader Mod + Blind (impostor receives no word, showRoleWarning = true)
+    // Rotated Moderator (u2 is moderator, u1 leader plays) + Blind
     const modBlind = assignRoundRoles({
       matchId: "m2",
       players,
+      moderatorId: "u2",
       settings: {
         ...DEFAULT_ROOM_SETTINGS,
         leaderIsPlaying: false,
@@ -130,14 +142,47 @@ describe("game-engine", () => {
       },
       rng: () => 0.5,
     });
-    expect(modBlind.privateRoundState.rolesByUserId.u1).toBe("LEADER_MOD");
-    expect(modBlind.secretsByUserId.u1?.role).toBe("LEADER_MOD");
-    expect(modBlind.turnOrder).not.toContain("u1");
+    expect(modBlind.privateRoundState.rolesByUserId.u2).toBe("LEADER_MOD");
+    expect(modBlind.secretsByUserId.u2?.role).toBe("LEADER_MOD");
+    expect(modBlind.privateRoundState.rolesByUserId.u1).toBe("CIVIL");
+    expect(modBlind.turnOrder).not.toContain("u2");
+    expect(modBlind.turnOrder).toContain("u1");
     expect(modBlind.turnOrder).toHaveLength(3);
     expect(modBlind.secretsByUserId.u3?.role).toBe("IMPOSTOR");
     expect(modBlind.secretsByUserId.u3?.word).toBeNull();
     expect(modBlind.secretsByUserId.u3?.showRoleWarning).toBe(true);
-    expect(modBlind.secretsByUserId.u2?.word).toBe("Submarino");
+    expect(modBlind.secretsByUserId.u1?.word).toBe("Submarino");
+  });
+
+  it("rotates moderator circularly and tallies moderator elections with tie-breaks", () => {
+    const players = makePlayers(4);
+    expect(getNextRotatedModerator(players, "u1")).toBe("u2");
+    expect(getNextRotatedModerator(players, "u4")).toBe("u1");
+
+    const clear = tallyModeratorElection(
+      [
+        { voterId: "u1", candidateId: "u2" },
+        { voterId: "u2", candidateId: "u2" },
+        { voterId: "u3", candidateId: "u4" },
+        { voterId: "invalid", candidateId: "u4" },
+      ],
+      ["u2", "u4"],
+      ["u1", "u2", "u3", "u4"]
+    );
+    expect(clear.winnerId).toBe("u2");
+    expect(clear.wasTieBreak).toBe(false);
+
+    const tie = tallyModeratorElection(
+      [
+        { voterId: "u1", candidateId: "u2" },
+        { voterId: "u2", candidateId: "u4" },
+      ],
+      ["u2", "u4"],
+      ["u1", "u2", "u3", "u4"],
+      () => 0.9
+    );
+    expect(tie.winnerId).toBe("u4");
+    expect(tie.wasTieBreak).toBe(true);
   });
 
   it("handles Chaos Mode ALL_IMPOSTORS and ZERO_IMPOSTORS", () => {
@@ -153,7 +198,7 @@ describe("game-engine", () => {
       players,
       settings,
       candidatePairs: pairs,
-      rng: () => 0.02, // < 0.075
+      rng: () => 0.02,
     });
     expect(allImp.privateRoundState.chaosEvent).toBe("ALL_IMPOSTORS");
     expect(
@@ -167,7 +212,7 @@ describe("game-engine", () => {
       players,
       settings,
       candidatePairs: pairs,
-      rng: () => 0.1, // between 0.075 and 0.15
+      rng: () => 0.1,
     });
     expect(zeroImp.privateRoundState.chaosEvent).toBe("ZERO_IMPOSTORS");
     expect(
@@ -288,7 +333,6 @@ describe("game-engine", () => {
       usedPairKeys: [],
     };
 
-    // Eliminate a civil -> 2 civils vs 2 impostors -> Impostors win immediately
     const civilOut = resolvePostVoteState({
       matchId: "m11",
       roundNumber: 1,
@@ -305,7 +349,6 @@ describe("game-engine", () => {
     expect(civilOut.nextStatus).toBe("GAME_OVER");
     expect(civilOut.revealedData?.winner).toBe("IMPOSTORS");
 
-    // Eliminate 1 of 2 impostors without last guess -> 3 civils vs 1 impostor -> continues
     const impOut = resolvePostVoteState({
       matchId: "m11",
       roundNumber: 1,
@@ -327,7 +370,7 @@ describe("game-engine", () => {
     expect(impOut.lastRoundBanner?.type).toBe("IMPOSTOR_ELIMINATED_CONTINUE");
   });
 
-  it("computes player stat deltas accurately and ignores LEADER_MOD", () => {
+  it("computes player stat deltas and win streaks accurately while ignoring LEADER_MOD", () => {
     const revealed = {
       matchId: "m99",
       winner: "IMPOSTORS" as const,
@@ -375,6 +418,31 @@ describe("game-engine", () => {
       matchesPlayed: 1,
       impostorWins: 1,
       impostorGuessesCorrect: 1,
+    });
+
+    const baseStats: UserStats = {
+      matchesPlayed: 3,
+      civilWins: 1,
+      impostorWins: 1,
+      impostorGuessesCorrect: 0,
+      timesVotedOutAsCivil: 0,
+      currentWinStreak: 2,
+      bestWinStreak: 2,
+    };
+
+    expect(computeNextUserStats(baseStats, "u1", revealed)).toBeNull();
+    expect(computeNextUserStats(baseStats, "u2", revealed)).toMatchObject({
+      matchesPlayed: 4,
+      timesVotedOutAsCivil: 1,
+      currentWinStreak: 0,
+      bestWinStreak: 2,
+    });
+    expect(computeNextUserStats(baseStats, "u3", revealed)).toMatchObject({
+      matchesPlayed: 4,
+      impostorWins: 2,
+      impostorGuessesCorrect: 1,
+      currentWinStreak: 3,
+      bestWinStreak: 3,
     });
   });
 });

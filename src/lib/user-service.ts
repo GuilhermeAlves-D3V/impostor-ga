@@ -1,12 +1,8 @@
 import type { User } from "firebase/auth";
-import {
-  doc,
-  getDoc,
-  runTransaction,
-  updateDoc,
-} from "firebase/firestore";
+import { doc, getDoc, runTransaction, updateDoc } from "firebase/firestore";
+import { generateRandomAnimalIdentity } from "@/data/animals";
 import { getFirebaseDb } from "@/lib/firebase";
-import { computePlayerStatDelta } from "@/lib/game-engine";
+import { computeNextUserStats } from "@/lib/game-engine";
 import type {
   CustomDeck,
   RevealedData,
@@ -20,18 +16,12 @@ const EMPTY_STATS: UserStats = {
   impostorWins: 0,
   impostorGuessesCorrect: 0,
   timesVotedOutAsCivil: 0,
+  currentWinStreak: 0,
+  bestWinStreak: 0,
 };
 
 function normalizeUsernameKey(username: string): string {
   return username.trim().toLowerCase();
-}
-
-function buildFallbackUsername(user: User): string {
-  const base =
-    user.displayName?.trim() ||
-    user.email?.split("@")[0]?.trim() ||
-    `Jogador_${user.uid.slice(0, 5)}`;
-  return base.slice(0, 24);
 }
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
@@ -42,31 +32,62 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
 
   const userRef = doc(db, "users", user.uid);
   const existing = await getDoc(userRef);
+
   if (existing.exists()) {
     const data = existing.data() as Partial<UserProfile>;
+    const mergedStats: UserStats = {
+      ...EMPTY_STATS,
+      ...(data.stats ?? {}),
+    };
+    const fallbackIdentity = generateRandomAnimalIdentity();
+    const resolvedAvatar =
+      data.avatarUrl ?? user.photoURL ?? fallbackIdentity.avatarUrl;
+    const resolvedUsername =
+      data.username ?? user.displayName?.trim() ?? fallbackIdentity.username;
+
+    const needsMigration =
+      typeof data.stats?.currentWinStreak !== "number" ||
+      typeof data.stats?.bestWinStreak !== "number" ||
+      !data.avatarUrl ||
+      (user.email && !data.email);
+
+    if (needsMigration) {
+      await updateDoc(userRef, {
+        stats: mergedStats,
+        avatarUrl: resolvedAvatar,
+        email: data.email || user.email || "",
+      }).catch(() => {});
+    }
+
     return {
       id: user.uid,
-      username: data.username ?? buildFallbackUsername(user),
-      email: data.email ?? user.email ?? "",
-      avatarUrl: data.avatarUrl ?? user.photoURL ?? null,
+      username: resolvedUsername,
+      email: data.email || user.email || "",
+      avatarUrl: resolvedAvatar,
       customDecks: Array.isArray(data.customDecks) ? data.customDecks : [],
-      stats: { ...EMPTY_STATS, ...(data.stats ?? {}) },
+      stats: mergedStats,
       recordedMatchIds: Array.isArray(data.recordedMatchIds)
         ? data.recordedMatchIds
         : [],
     };
   }
 
-  let candidate = buildFallbackUsername(user);
+  const animalIdentity = generateRandomAnimalIdentity();
+  let candidate =
+    user.displayName?.trim() ||
+    user.email?.split("@")[0]?.trim() ||
+    animalIdentity.username;
+
   if (candidate.length < 2) {
-    candidate = `Jogador_${user.uid.slice(0, 4)}`;
+    candidate = animalIdentity.username;
   }
+  candidate = candidate.slice(0, 28);
 
   const profile: UserProfile = {
     id: user.uid,
     username: candidate,
     email: user.email ?? "",
-    avatarUrl: user.photoURL ?? null,
+    avatarUrl: user.photoURL ?? animalIdentity.avatarUrl,
     customDecks: [],
     stats: { ...EMPTY_STATS },
     recordedMatchIds: [],
@@ -84,7 +105,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     let finalKey = key;
 
     if (unameSnap.exists() && unameSnap.data()?.uid !== user.uid) {
-      finalUsername = `${candidate.slice(0, 18)}_${user.uid.slice(0, 4)}`;
+      finalUsername = `${candidate.slice(0, 22)}_${user.uid.slice(0, 4)}`;
       finalKey = normalizeUsernameKey(finalUsername);
     }
 
@@ -109,6 +130,10 @@ export async function updateUsername(
   const trimmed = nextUsername.trim();
   if (trimmed.length < 2 || trimmed.length > 32) {
     throw new Error("O nome deve ter entre 2 e 32 caracteres.");
+  }
+
+  if (trimmed === currentUsername.trim()) {
+    return trimmed;
   }
 
   const nextKey = normalizeUsernameKey(trimmed);
@@ -141,6 +166,25 @@ export async function updateUsername(
   return trimmed;
 }
 
+export async function updateAvatar(
+  userId: string,
+  avatarUrl: string
+): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase não configurado.");
+  await updateDoc(doc(db, "users", userId), { avatarUrl });
+}
+
+export async function updateUserEmail(
+  userId: string,
+  email: string
+): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) return;
+  if (!email) return;
+  await updateDoc(doc(db, "users", userId), { email }).catch(() => {});
+}
+
 export async function saveCustomDecks(
   userId: string,
   decks: CustomDeck[]
@@ -158,9 +202,6 @@ export async function recordMatchStats(
 ): Promise<boolean> {
   const db = getFirebaseDb();
   if (!db) return false;
-
-  const delta = computePlayerStatDelta(userId, revealedData);
-  if (!delta) return false;
 
   const userRef = doc(db, "users", userId);
 
@@ -182,16 +223,12 @@ export async function recordMatchStats(
       ...(data.stats ?? {}),
     };
 
-    const nextStats: UserStats = {
-      matchesPlayed: currentStats.matchesPlayed + (delta.matchesPlayed ?? 0),
-      civilWins: currentStats.civilWins + (delta.civilWins ?? 0),
-      impostorWins: currentStats.impostorWins + (delta.impostorWins ?? 0),
-      impostorGuessesCorrect:
-        currentStats.impostorGuessesCorrect +
-        (delta.impostorGuessesCorrect ?? 0),
-      timesVotedOutAsCivil:
-        currentStats.timesVotedOutAsCivil + (delta.timesVotedOutAsCivil ?? 0),
-    };
+    const nextStats = computeNextUserStats(
+      currentStats,
+      userId,
+      revealedData
+    );
+    if (!nextStats) return false;
 
     const nextRecorded = [...recorded, revealedData.matchId].slice(-20);
 

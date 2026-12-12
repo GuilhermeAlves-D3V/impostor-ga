@@ -5,25 +5,33 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  BarChart3,
+  Crown,
+  Flame,
   Layers,
   Loader2,
   Plus,
+  Sparkles,
   Users,
 } from "lucide-react";
-import { AuthGate } from "@/components/AuthGate";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
 import { createRoom, joinRoom } from "@/lib/room-service";
+import { updateUsername } from "@/lib/user-service";
+import type { GameMode } from "@/types/game";
 
 export default function HomePage() {
   const router = useRouter();
-  const { configured, loading, firebaseUser, profile } = useAuth();
+  const { configured, loading, firebaseUser, profile, isGuest, authError } =
+    useAuth();
 
+  const [selectedMode, setSelectedMode] = useState<GameMode>("CATEGORIES");
+  const [roomName, setRoomName] = useState("");
   const [joinCode, setJoinCode] = useState("");
+  const [joinUsername, setJoinUsername] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,24 +39,35 @@ export default function HomePage() {
     return <FirebaseSetupNotice />;
   }
 
-  if (loading) {
+  if (loading || !firebaseUser || !profile) {
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 text-xs text-[var(--ga-text-muted)]">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
+        <span>A preparar a tua sessão...</span>
+        {authError && (
+          <p className="text-[var(--ga-danger)] text-center max-w-xs">
+            {authError}
+          </p>
+        )}
       </div>
     );
   }
 
-  if (!firebaseUser || !profile) {
-    return <AuthGate />;
-  }
+  const effectiveJoinName = joinUsername ?? profile.username;
 
-  async function handleCreateRoom() {
+  async function handleCreateRoom(e: FormEvent) {
+    e.preventDefault();
     if (!firebaseUser || !profile || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const code = await createRoom(firebaseUser.uid, profile.username);
+      const code = await createRoom({
+        leaderId: firebaseUser.uid,
+        leaderUsername: profile.username,
+        leaderAvatarUrl: profile.avatarUrl,
+        roomName,
+        gameMode: selectedMode,
+      });
       router.push(`/room/${code}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao criar sala.");
@@ -62,7 +81,21 @@ export default function HomePage() {
     setBusy(true);
     setError(null);
     try {
-      const code = await joinRoom(joinCode, firebaseUser.uid, profile.username);
+      let playerName = profile.username;
+      const trimmedInput = effectiveJoinName.trim();
+      if (trimmedInput && trimmedInput !== profile.username) {
+        playerName = await updateUsername(
+          firebaseUser.uid,
+          profile.username,
+          trimmedInput
+        );
+      }
+      const code = await joinRoom(
+        joinCode,
+        firebaseUser.uid,
+        playerName,
+        profile.avatarUrl
+      );
       router.push(`/room/${code}`);
     } catch (err) {
       setError(
@@ -72,48 +105,112 @@ export default function HomePage() {
     }
   }
 
-  const totalWins = profile.stats.civilWins + profile.stats.impostorWins;
-
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div>
-          <span className="text-xs text-[var(--ga-text-muted)]">Bem-vindo,</span>
-          <h1 className="font-display text-xl font-bold text-[var(--ga-text)]">
-            {profile.username}
-          </h1>
+      <Link
+        href="/stats"
+        className="flex items-center justify-between gap-3 rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] hover:border-[var(--ga-accent)] px-3.5 py-2.5 transition-colors"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <AnimalAvatar
+            avatarUrl={profile.avatarUrl}
+            username={profile.username}
+            size={42}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-display text-sm font-bold text-[var(--ga-text)] truncate">
+                {profile.username}
+              </span>
+              {isGuest && (
+                <span className="text-[10px] font-mono-ga uppercase px-1.5 py-0.5 rounded bg-[var(--ga-surface-alt)] border border-[var(--ga-border)] text-[var(--ga-text-muted)] shrink-0">
+                  Convidado
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-[var(--ga-text-muted)]">
+              {isGuest
+                ? "Toca para mudar animal, nome ou guardar win streaks"
+                : "Ver perfil, estatísticas e win streaks"}
+            </p>
+          </div>
         </div>
-        <Link
-          href="/stats"
-          className="text-xs font-mono-ga px-2.5 py-1.5 rounded-[var(--ga-radius)] bg-[var(--ga-surface)] border border-[var(--ga-border)] text-[var(--ga-text-muted)] hover:border-[var(--ga-accent)] hover:text-[var(--ga-text)] transition-colors"
-        >
-          {profile.stats.matchesPlayed} jogos · {totalWins} vitórias
-        </Link>
-      </div>
+
+        <div className="flex items-center gap-1 text-xs font-mono-ga text-[var(--ga-accent)] shrink-0">
+          <Flame className="w-3.5 h-3.5" />
+          <span>{profile.stats.currentWinStreak}</span>
+        </div>
+      </Link>
 
       <Card accent>
-        <CardTitle subtitle="Gera um código de 4 letras para os teus amigos entrarem no telemóvel.">
-          Criar Nova Sala
+        <CardTitle subtitle="Escolhe o modo de jogo e cria uma sala para os teus amigos.">
+          Criar Sala
         </CardTitle>
-        <Button
-          type="button"
-          size="lg"
-          fullWidth
-          disabled={busy}
-          onClick={handleCreateRoom}
-        >
-          <Plus className="w-5 h-5" />
-          Criar Sala como Party Leader
-        </Button>
+
+        <form onSubmit={handleCreateRoom} className="flex flex-col gap-3">
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSelectedMode("CATEGORIES")}
+              className={`rounded-[var(--ga-radius)] border p-3 text-left transition-colors cursor-pointer ${
+                selectedMode === "CATEGORIES"
+                  ? "bg-[var(--ga-accent-soft)]/55 border-[var(--ga-accent)]"
+                  : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)] hover:border-[var(--ga-accent)]/60"
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-display text-sm font-bold text-[var(--ga-text)]">
+                <Sparkles className="w-4 h-4 text-[var(--ga-accent)] shrink-0" />
+                Categorias
+              </div>
+              <p className="text-[11px] text-[var(--ga-text-muted)] mt-1 leading-snug">
+                Palavras automáticas por tema. Todos jogam.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedMode("MODERATOR")}
+              className={`rounded-[var(--ga-radius)] border p-3 text-left transition-colors cursor-pointer ${
+                selectedMode === "MODERATOR"
+                  ? "bg-[var(--ga-accent-soft)]/55 border-[var(--ga-accent)]"
+                  : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)] hover:border-[var(--ga-accent)]/60"
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-display text-sm font-bold text-[var(--ga-text)]">
+                <Crown className="w-4 h-4 text-[var(--ga-warning)] shrink-0" />
+                Moderador
+              </div>
+              <p className="text-[11px] text-[var(--ga-text-muted)] mt-1 leading-snug">
+                1 moderador escreve as palavras e roda por ronda.
+              </p>
+            </button>
+          </div>
+
+          <Input
+            id="room-name-input"
+            label="Nome da Sala (opcional)"
+            placeholder="Ex: Noite de Sexta"
+            value={roomName}
+            onChange={(e) => setRoomName(e.target.value)}
+            maxLength={60}
+          />
+
+          <Button type="submit" size="lg" fullWidth disabled={busy}>
+            <Plus className="w-5 h-5" />
+            Criar Sala ({selectedMode === "CATEGORIES" ? "Categorias" : "Moderador"})
+          </Button>
+        </form>
       </Card>
 
       <Card>
-        <CardTitle subtitle="Introduz o código de 4 caracteres partilhado pelo anfitrião.">
-          Entrar numa Sala
+        <CardTitle subtitle="Introduz o código da sala e confirma o teu nome antes de entrar.">
+          Juntar a Sala
         </CardTitle>
+
         <form onSubmit={handleJoinRoom} className="flex flex-col gap-3">
           <Input
             id="room-code-input"
+            label="Código da Sala"
             placeholder="EX: K7P4"
             value={joinCode}
             onChange={(e) => {
@@ -124,11 +221,27 @@ export default function HomePage() {
             className="font-mono-ga text-center text-xl tracking-[0.25em] uppercase"
             required
           />
+
+          <Input
+            id="join-username-input"
+            label="O teu Nome na Sala"
+            placeholder="Ex: Raposa Veloz"
+            value={effectiveJoinName}
+            onChange={(e) => {
+              setError(null);
+              setJoinUsername(e.target.value);
+            }}
+            minLength={2}
+            maxLength={32}
+            required
+          />
+
           {error && (
             <div className="text-xs text-[var(--ga-danger)] bg-[var(--ga-danger)]/10 border border-[var(--ga-danger)]/30 rounded-[var(--ga-radius)] px-3 py-2">
               {error}
             </div>
           )}
+
           <Button
             type="submit"
             variant="secondary"
@@ -143,31 +256,23 @@ export default function HomePage() {
         </form>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3">
-        <Link href="/decks" className="block">
-          <Card className="h-full hover:border-[var(--ga-accent)] transition-colors">
-            <Layers className="w-5 h-5 text-[var(--ga-accent)] mb-2" />
+      <Link
+        href="/decks"
+        className="flex items-center justify-between rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] hover:border-[var(--ga-accent)] px-4 py-3 transition-colors"
+      >
+        <div className="flex items-center gap-2.5">
+          <Layers className="w-4 h-4 text-[var(--ga-accent)]" />
+          <div>
             <div className="font-display text-sm font-bold">
-              Meus Baralhos
+              Meus Baralhos Personalizados
             </div>
-            <p className="text-xs text-[var(--ga-text-muted)] mt-0.5">
+            <div className="text-xs text-[var(--ga-text-muted)]">
               {profile.customDecks.length} baralho(s) guardado(s)
-            </p>
-          </Card>
-        </Link>
-
-        <Link href="/stats" className="block">
-          <Card className="h-full hover:border-[var(--ga-accent)] transition-colors">
-            <BarChart3 className="w-5 h-5 text-[var(--ga-accent)] mb-2" />
-            <div className="font-display text-sm font-bold">
-              Perfil & Stats
             </div>
-            <p className="text-xs text-[var(--ga-text-muted)] mt-0.5">
-              Alterar nome e ver histórico
-            </p>
-          </Card>
-        </Link>
-      </div>
+          </div>
+        </div>
+        <ArrowRight className="w-4 h-4 text-[var(--ga-text-muted)]" />
+      </Link>
     </div>
   );
 }

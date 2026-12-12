@@ -3,7 +3,6 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
-import { AuthGate } from "@/components/AuthGate";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
@@ -24,16 +23,12 @@ export default function DecksPage() {
 
   if (!configured) return <FirebaseSetupNotice />;
 
-  if (loading) {
+  if (loading || !firebaseUser || !profile) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
       </div>
     );
-  }
-
-  if (!firebaseUser || !profile) {
-    return <AuthGate subtitle="Inicia sessão para criar baralhos personalizados." />;
   }
 
   function handleAddPair() {

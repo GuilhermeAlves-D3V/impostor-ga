@@ -2,13 +2,13 @@
 
 import { useState, type FormEvent } from "react";
 import { AlertOctagon, Send, SkipForward } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Card, CardTitle } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
 import {
   resolveSubmittedLastGuess,
   submitLastGuess,
 } from "@/lib/room-service";
-import { Button } from "@/components/ui/Button";
-import { Card, CardTitle } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import type { RoomDoc } from "@/types/game";
 
 interface LastGuessViewProps {
@@ -19,7 +19,7 @@ interface LastGuessViewProps {
 export function LastGuessView({ room, currentUserId }: LastGuessViewProps) {
   const pending = room.pendingLastGuess;
   const isTarget = pending?.userId === currentUserId;
-  const isLeader = room.leaderId === currentUserId;
+  const isModerator = room.moderatorId === currentUserId;
 
   const [guess, setGuess] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -49,7 +49,7 @@ export function LastGuessView({ room, currentUserId }: LastGuessViewProps) {
   }
 
   async function handleForfeit() {
-    if (!isLeader || busy) return;
+    if (!isModerator || busy) return;
     setBusy(true);
     try {
       await resolveSubmittedLastGuess({
@@ -78,8 +78,9 @@ export function LastGuessView({ room, currentUserId }: LastGuessViewProps) {
 
         {submitted ? (
           <div className="text-sm text-[var(--ga-text-muted)] py-2">
-            Palpite enviado: <strong className="text-[var(--ga-text)]">{guess}</strong>.
-            A validar resultado...
+            Palpite enviado:{" "}
+            <strong className="text-[var(--ga-text)]">{guess}</strong>. A
+            validar resultado...
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
@@ -100,7 +101,13 @@ export function LastGuessView({ room, currentUserId }: LastGuessViewProps) {
               <div className="text-xs text-[var(--ga-danger)]">{error}</div>
             )}
 
-            <Button type="submit" variant="danger" size="lg" fullWidth disabled={busy}>
+            <Button
+              type="submit"
+              variant="danger"
+              size="lg"
+              fullWidth
+              disabled={busy}
+            >
               <Send className="w-4 h-4" />
               Arriscar Palpite Final
             </Button>
@@ -130,7 +137,7 @@ export function LastGuessView({ room, currentUserId }: LastGuessViewProps) {
         </p>
       </Card>
 
-      {isLeader && (
+      {isModerator && (
         <Button
           type="button"
           variant="ghost"

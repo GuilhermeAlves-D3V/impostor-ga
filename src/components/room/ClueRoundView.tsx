@@ -9,15 +9,16 @@ import {
   RefreshCw,
   Vote,
 } from "lucide-react";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
+import { SecretCard } from "@/components/room/SecretCard";
+import { Button } from "@/components/ui/Button";
+import { Card, CardTitle } from "@/components/ui/Card";
 import {
   advanceTurn,
   endMatchEarly,
   startAnotherClueRound,
   startVoting,
 } from "@/lib/room-service";
-import { SecretCard } from "@/components/room/SecretCard";
-import { Button } from "@/components/ui/Button";
-import { Card, CardTitle } from "@/components/ui/Card";
 import type { PlayerSecret, RoomDoc } from "@/types/game";
 
 interface ClueRoundViewProps {
@@ -31,7 +32,7 @@ export function ClueRoundView({
   secret,
   currentUserId,
 }: ClueRoundViewProps) {
-  const isLeader = room.leaderId === currentUserId;
+  const isModerator = room.moderatorId === currentUserId;
   const [busy, setBusy] = useState(false);
 
   const allSpoke = room.currentTurnIdx >= room.turnOrder.length;
@@ -42,7 +43,7 @@ export function ClueRoundView({
     (p) => p.userId === currentSpeakerId
   );
   const canAdvanceTurn =
-    !allSpoke && (isLeader || currentSpeakerId === currentUserId);
+    !allSpoke && (isModerator || currentSpeakerId === currentUserId);
 
   async function handleNextTurn() {
     if (!canAdvanceTurn || busy) return;
@@ -55,7 +56,7 @@ export function ClueRoundView({
   }
 
   async function handleStartVoting() {
-    if (!isLeader || busy) return;
+    if (!isModerator || busy) return;
     setBusy(true);
     try {
       await startVoting(room);
@@ -65,7 +66,7 @@ export function ClueRoundView({
   }
 
   async function handleAnotherRound() {
-    if (!isLeader || busy) return;
+    if (!isModerator || busy) return;
     setBusy(true);
     try {
       await startAnotherClueRound(room);
@@ -75,7 +76,7 @@ export function ClueRoundView({
   }
 
   async function handleEndEarly() {
-    if (!isLeader || busy) return;
+    if (!isModerator || busy) return;
     setBusy(true);
     try {
       await endMatchEarly(room.roomCode);
@@ -126,16 +127,21 @@ export function ClueRoundView({
             return (
               <li
                 key={uid}
-                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--ga-radius)] border transition-colors ${
+                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--ga-radius)] border transition-colors ${
                   active
                     ? "bg-[var(--ga-accent-soft)]/50 border-[var(--ga-accent)]"
                     : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)]"
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-mono-ga text-xs text-[var(--ga-text-muted)] w-5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono-ga text-xs text-[var(--ga-text-muted)] w-4 shrink-0">
                     {idx + 1}.
                   </span>
+                  <AnimalAvatar
+                    avatarUrl={player.avatarUrl}
+                    username={player.username}
+                    size={26}
+                  />
                   <span
                     className={`text-sm truncate ${
                       spoke
@@ -146,7 +152,7 @@ export function ClueRoundView({
                     {player.username}
                   </span>
                   {uid === currentUserId && (
-                    <span className="text-[10px] font-mono-ga uppercase px-1.5 py-0.5 rounded bg-[var(--ga-surface)] border border-[var(--ga-border)]">
+                    <span className="text-[10px] font-mono-ga uppercase px-1.5 py-0.5 rounded bg-[var(--ga-surface)] border border-[var(--ga-border)] shrink-0">
                       Tu
                     </span>
                   )}
@@ -155,7 +161,7 @@ export function ClueRoundView({
                 {spoke ? (
                   <CheckCircle2 className="w-4 h-4 text-[var(--ga-success)] shrink-0" />
                 ) : active ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-mono-ga uppercase text-[var(--ga-accent)] font-semibold">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono-ga uppercase text-[var(--ga-accent)] font-semibold shrink-0">
                     <Mic className="w-3.5 h-3.5" />A falar
                   </span>
                 ) : null}
@@ -180,7 +186,7 @@ export function ClueRoundView({
         </Button>
       )}
 
-      {allSpoke && isLeader && (
+      {allSpoke && isModerator && (
         <div className="flex flex-col gap-2.5">
           <Button
             type="button"
@@ -205,13 +211,13 @@ export function ClueRoundView({
         </div>
       )}
 
-      {allSpoke && !isLeader && (
+      {allSpoke && !isModerator && (
         <div className="text-center text-xs text-[var(--ga-text-muted)] py-1">
-          A aguardar que o Party Leader decida: Votação ou nova ronda de pistas.
+          A aguardar que o Moderador decida: Votação ou nova ronda de pistas.
         </div>
       )}
 
-      {isLeader && (
+      {isModerator && (
         <Button
           type="button"
           variant="ghost"

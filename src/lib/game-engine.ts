@@ -1,5 +1,6 @@
 import type {
   ChaosEvent,
+  ModVoteDoc,
   PlayerRole,
   PlayerSecret,
   PrivateRoundState,
@@ -59,9 +60,13 @@ export function getMaxImpostors(participatingCount: number): number {
 
 export function getParticipatingPlayers(
   players: RoomPlayer[],
-  leaderIsPlaying: boolean
+  leaderIsPlaying: boolean,
+  moderatorId?: string
 ): RoomPlayer[] {
-  return leaderIsPlaying ? players : players.filter((p) => !p.isLeader);
+  if (leaderIsPlaying) return players;
+  const modId =
+    moderatorId ?? players.find((p) => p.isLeader)?.userId ?? undefined;
+  return modId ? players.filter((p) => p.userId !== modId) : players;
 }
 
 export function sanitizeSettings(
@@ -77,7 +82,7 @@ export function sanitizeSettings(
     maxImpostors
   );
 
-  // If the Leader is playing, they cannot manually author the round's secret words.
+  // If the Moderator is playing, they cannot manually author the round's secret words.
   const safeSource =
     settings.leaderIsPlaying && settings.source === "CUSTOM"
       ? "PRESET"
@@ -104,14 +109,15 @@ export interface ValidationResult {
 }
 
 export function validateRoomStart(
-  room: Pick<RoomDoc, "players" | "settings">,
+  room: Pick<RoomDoc, "players" | "settings"> & { moderatorId?: string },
   customInput?: CustomWordInput,
   deckPairs?: WordPair[],
   requireCustomWords = false
 ): ValidationResult {
   const participating = getParticipatingPlayers(
     room.players,
-    room.settings.leaderIsPlaying
+    room.settings.leaderIsPlaying,
+    room.moderatorId
   );
 
   if (participating.length < 3) {
@@ -119,7 +125,7 @@ export function validateRoomStart(
       ok: false,
       error: room.settings.leaderIsPlaying
         ? "São necessários pelo menos 3 jogadores na sala para iniciar."
-        : "Com o Líder como Mestre, são necessários pelo menos 3 jogadores participantes (4 na sala).",
+        : "Com Moderador, são necessários pelo menos 3 jogadores participantes (4 na sala).",
     };
   }
 
@@ -220,6 +226,7 @@ export interface AssignRoundRolesParams {
   matchId: string;
   players: RoomPlayer[];
   settings: RoomSettings;
+  moderatorId?: string;
   candidatePairs?: WordPair[];
   customInput?: CustomWordInput;
   usedPairKeys?: string[];
@@ -240,15 +247,20 @@ export function assignRoundRoles(
     matchId,
     players,
     settings,
+    moderatorId,
     candidatePairs = [],
     customInput,
     usedPairKeys = [],
     rng = Math.random,
   } = params;
 
+  const activeModeratorId =
+    moderatorId ?? players.find((p) => p.isLeader)?.userId ?? "";
+
   const participating = getParticipatingPlayers(
     players,
-    settings.leaderIsPlaying
+    settings.leaderIsPlaying,
+    activeModeratorId
   );
   const participatingIds = participating.map((p) => p.userId);
 
@@ -306,7 +318,7 @@ export function assignRoundRoles(
   const secretsByUserId: Record<string, PlayerSecret> = {};
 
   for (const player of players) {
-    if (!settings.leaderIsPlaying && player.isLeader) {
+    if (!settings.leaderIsPlaying && player.userId === activeModeratorId) {
       rolesByUserId[player.userId] = "LEADER_MOD";
       secretsByUserId[player.userId] = {
         matchId,
@@ -314,8 +326,8 @@ export function assignRoundRoles(
         word: civilWord,
         showRoleWarning: false,
         message: impostorWord
-          ? `Mestre da Sala · Civis: "${civilWord}" | Impostor: "${impostorWord}"`
-          : `Mestre da Sala · Palavra dos Civis: "${civilWord}" (Impostor sem palavra)`,
+          ? `Moderador · Civis: "${civilWord}" | Impostor: "${impostorWord}"`
+          : `Moderador · Palavra dos Civis: "${civilWord}" (Impostor sem palavra)`,
       };
       continue;
     }
@@ -353,7 +365,8 @@ export function assignRoundRoles(
   });
 
   const updatedPlayers: RoomPlayer[] = players.map((player) => {
-    const isMod = !settings.leaderIsPlaying && player.isLeader;
+    const isMod =
+      !settings.leaderIsPlaying && player.userId === activeModeratorId;
     return {
       ...player,
       isAlive: !isMod,
@@ -423,6 +436,80 @@ export function tallyVotes(
     tally,
     eliminatedUserId: topTarget,
     outcome: "ELIMINATED",
+  };
+}
+
+export function getNextRotatedModerator(
+  players: RoomPlayer[],
+  currentModeratorId: string
+): string {
+  if (players.length === 0) return currentModeratorId;
+  const idx = players.findIndex((p) => p.userId === currentModeratorId);
+  if (idx === -1) return players[0]!.userId;
+  const nextIdx = (idx + 1) % players.length;
+  return players[nextIdx]!.userId;
+}
+
+export interface TallyModElectionResult {
+  tally: Record<string, number>;
+  winnerId: string;
+  wasTieBreak: boolean;
+}
+
+export function tallyModeratorElection(
+  votes: Pick<ModVoteDoc, "voterId" | "candidateId">[],
+  candidateIds: string[],
+  eligibleVoterIds: string[],
+  rng: () => number = Math.random
+): TallyModElectionResult {
+  const candidateSet = new Set(candidateIds);
+  const voterSet = new Set(eligibleVoterIds);
+  const tally: Record<string, number> = {};
+
+  for (const candidateId of candidateIds) {
+    tally[candidateId] = 0;
+  }
+
+  for (const vote of votes) {
+    if (!voterSet.has(vote.voterId)) continue;
+    if (!candidateSet.has(vote.candidateId)) continue;
+    tally[vote.candidateId] = (tally[vote.candidateId] ?? 0) + 1;
+  }
+
+  let maxVotes = -1;
+  let topCandidates: string[] = [];
+
+  for (const candidateId of candidateIds) {
+    const count = tally[candidateId] ?? 0;
+    if (count > maxVotes) {
+      maxVotes = count;
+      topCandidates = [candidateId];
+    } else if (count === maxVotes) {
+      topCandidates.push(candidateId);
+    }
+  }
+
+  if (topCandidates.length === 0) {
+    return {
+      tally,
+      winnerId: candidateIds[0] ?? eligibleVoterIds[0] ?? "",
+      wasTieBreak: false,
+    };
+  }
+
+  if (topCandidates.length === 1) {
+    return {
+      tally,
+      winnerId: topCandidates[0]!,
+      wasTieBreak: false,
+    };
+  }
+
+  const chosenIdx = Math.floor(rng() * topCandidates.length);
+  return {
+    tally,
+    winnerId: topCandidates[chosenIdx] ?? topCandidates[0]!,
+    wasTieBreak: true,
   };
 }
 
@@ -862,4 +949,38 @@ export function computePlayerStatDelta(
   }
 
   return delta;
+}
+
+export function computeNextUserStats(
+  currentStats: UserStats,
+  userId: string,
+  revealedData: RevealedData
+): UserStats | null {
+  const entry = revealedData.players.find((p) => p.userId === userId);
+  if (!entry || entry.role === "LEADER_MOD") {
+    return null;
+  }
+
+  const delta = computePlayerStatDelta(userId, revealedData);
+  if (!delta) return null;
+
+  let nextStreak = currentStats.currentWinStreak;
+  if (revealedData.winner !== "DRAW") {
+    const won =
+      (entry.role === "CIVIL" && revealedData.winner === "CIVILS") ||
+      (entry.role === "IMPOSTOR" && revealedData.winner === "IMPOSTORS");
+    nextStreak = won ? currentStats.currentWinStreak + 1 : 0;
+  }
+
+  return {
+    matchesPlayed: currentStats.matchesPlayed + (delta.matchesPlayed ?? 0),
+    civilWins: currentStats.civilWins + (delta.civilWins ?? 0),
+    impostorWins: currentStats.impostorWins + (delta.impostorWins ?? 0),
+    impostorGuessesCorrect:
+      currentStats.impostorGuessesCorrect + (delta.impostorGuessesCorrect ?? 0),
+    timesVotedOutAsCivil:
+      currentStats.timesVotedOutAsCivil + (delta.timesVotedOutAsCivil ?? 0),
+    currentWinStreak: nextStreak,
+    bestWinStreak: Math.max(currentStats.bestWinStreak, nextStreak),
+  };
 }

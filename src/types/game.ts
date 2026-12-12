@@ -4,7 +4,10 @@ export type RoomStatus =
   | "CLUE_ROUND"
   | "VOTING"
   | "IMPOSTOR_LAST_GUESS"
-  | "GAME_OVER";
+  | "GAME_OVER"
+  | "MODERATOR_ELECTION";
+
+export type GameMode = "CATEGORIES" | "MODERATOR";
 
 export type WordSource = "PRESET" | "CUSTOM" | "USER_DECK";
 
@@ -40,6 +43,8 @@ export interface UserStats {
   impostorWins: number;
   impostorGuessesCorrect: number;
   timesVotedOutAsCivil: number;
+  currentWinStreak: number;
+  bestWinStreak: number;
 }
 
 export interface UserProfile {
@@ -66,6 +71,7 @@ export interface RoomSettings {
 export interface RoomPlayer {
   userId: string;
   username: string;
+  avatarUrl: string | null;
   isLeader: boolean;
   isAlive: boolean;
   hasVoted: boolean;
@@ -78,7 +84,11 @@ export interface PendingLastGuess {
 }
 
 export interface LastRoundBanner {
-  type: "ELIMINATED" | "TIE_OR_SKIP" | "IMPOSTOR_ELIMINATED_CONTINUE";
+  type:
+    | "ELIMINATED"
+    | "TIE_OR_SKIP"
+    | "IMPOSTOR_ELIMINATED_CONTINUE"
+    | "MODERATOR_ELECTED";
   eliminatedUserId: string | null;
   eliminatedUsername: string | null;
   eliminatedRole: "CIVIL" | "IMPOSTOR" | null;
@@ -109,7 +119,11 @@ export interface RevealedData {
 
 export interface RoomDoc {
   roomCode: string;
+  roomName: string;
+  gameMode: GameMode;
   leaderId: string;
+  moderatorId: string;
+  modElectionCandidates: string[];
   status: RoomStatus;
   matchId: string;
   roundNumber: number;
@@ -161,4 +175,19 @@ export interface LastGuessDoc {
   userId: string;
   guess: string;
   submittedAt: number;
+}
+
+export interface ModNominationDoc {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  matchId: string;
+  nominatedAt: number;
+}
+
+export interface ModVoteDoc {
+  voterId: string;
+  candidateId: string;
+  matchId: string;
+  votedAt: number;
 }

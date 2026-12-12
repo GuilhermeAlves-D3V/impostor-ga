@@ -2,14 +2,15 @@
 
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, Dices, Play } from "lucide-react";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
+import { Button } from "@/components/ui/Button";
+import { Card, CardTitle } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
 import { getParticipatingPlayers, validateRoomStart } from "@/lib/game-engine";
 import {
   cancelRoleAssignmentToLobby,
   launchRound,
 } from "@/lib/room-service";
-import { Button } from "@/components/ui/Button";
-import { Card, CardTitle } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import type { RoomDoc } from "@/types/game";
 
 interface RoleAssignmentViewProps {
@@ -21,10 +22,16 @@ export function RoleAssignmentView({
   room,
   currentUserId,
 }: RoleAssignmentViewProps) {
+  const isModerator = room.moderatorId === currentUserId;
   const isLeader = room.leaderId === currentUserId;
+  const moderatorPlayer = room.players.find(
+    (p) => p.userId === room.moderatorId
+  );
+
   const participating = getParticipatingPlayers(
     room.players,
-    room.settings.leaderIsPlaying
+    room.settings.leaderIsPlaying,
+    room.moderatorId
   );
 
   const [civilWord, setCivilWord] = useState("");
@@ -33,17 +40,54 @@ export function RoleAssignmentView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isLeader) {
+  if (!isModerator) {
     return (
-      <Card accent>
-        <CardTitle subtitle="O Party Leader está a definir as palavras e os papéis desta ronda.">
-          A Preparar a Ronda...
-        </CardTitle>
-        <p className="text-sm text-[var(--ga-text-muted)]">
-          Fica atento ao telemóvel — vais receber o teu cartão secreto dentro de
-          instantes.
-        </p>
-      </Card>
+      <div className="flex flex-col gap-4">
+        {room.lastRoundBanner && (
+          <div className="rounded-[var(--ga-radius)] border border-[var(--ga-accent)]/40 bg-[var(--ga-accent-soft)]/40 px-3.5 py-2.5 text-xs font-medium text-[var(--ga-text)]">
+            {room.lastRoundBanner.message}
+          </div>
+        )}
+
+        <Card accent>
+          <div className="flex items-center gap-3 mb-3">
+            <AnimalAvatar
+              avatarUrl={moderatorPlayer?.avatarUrl}
+              username={moderatorPlayer?.username}
+              size={44}
+            />
+            <div>
+              <div className="text-[11px] font-mono-ga uppercase text-[var(--ga-accent)]">
+                Moderador desta Ronda
+              </div>
+              <div className="font-display text-base font-bold">
+                {moderatorPlayer?.username ?? "Moderador"}
+              </div>
+            </div>
+          </div>
+
+          <CardTitle subtitle="O Moderador está a escrever a palavra dos Civis e a do Impostor.">
+            A Preparar a Ronda...
+          </CardTitle>
+          <p className="text-sm text-[var(--ga-text-muted)]">
+            Fica atento ao telemóvel — vais receber o teu cartão secreto dentro
+            de instantes.
+          </p>
+        </Card>
+
+        {isLeader && (
+          <Button
+            type="button"
+            variant="ghost"
+            fullWidth
+            disabled={busy}
+            onClick={() => cancelRoleAssignmentToLobby(room.roomCode)}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Voltar ao Lobby
+          </Button>
+        )}
+      </div>
     );
   }
 
@@ -101,9 +145,15 @@ export function RoleAssignmentView({
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      {room.lastRoundBanner && (
+        <div className="rounded-[var(--ga-radius)] border border-[var(--ga-accent)]/40 bg-[var(--ga-accent-soft)]/40 px-3.5 py-2.5 text-xs font-medium text-[var(--ga-text)]">
+          {room.lastRoundBanner.message}
+        </div>
+      )}
+
       <Card accent>
-        <CardTitle subtitle="Como Mestre da Sala, define a palavra dos Civis e quem será o Impostor.">
-          Distribuição Manual
+        <CardTitle subtitle="És o Moderador desta ronda! Define a palavra dos Civis e a do Impostor.">
+          Palavras da Ronda
         </CardTitle>
 
         <div className="flex flex-col gap-3">
@@ -165,14 +215,21 @@ export function RoleAssignmentView({
                 key={player.userId}
                 type="button"
                 onClick={() => toggleImpostor(player.userId)}
-                className={`w-full min-h-[46px] px-3.5 py-2 rounded-[var(--ga-radius)] border text-left text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                className={`w-full min-h-[48px] px-3 py-2 rounded-[var(--ga-radius)] border text-left text-sm font-medium flex items-center justify-between transition-colors cursor-pointer ${
                   selected
                     ? "bg-[var(--ga-danger)]/15 border-[var(--ga-danger)] text-[var(--ga-text)]"
                     : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)] text-[var(--ga-text)]"
                 }`}
               >
-                <span>{player.username}</span>
-                <span className="text-xs font-mono-ga uppercase">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <AnimalAvatar
+                    avatarUrl={player.avatarUrl}
+                    username={player.username}
+                    size={28}
+                  />
+                  <span className="truncate">{player.username}</span>
+                </div>
+                <span className="text-xs font-mono-ga uppercase shrink-0">
                   {selected ? "Impostor" : "Civil"}
                 </span>
               </button>

@@ -2,26 +2,57 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Loader2, LogOut, Save } from "lucide-react";
-import { AuthGate } from "@/components/AuthGate";
+import {
+  ArrowLeft,
+  Check,
+  Flame,
+  Loader2,
+  LogIn,
+  LogOut,
+  Mail,
+  Save,
+  ShieldCheck,
+  UserPlus,
+} from "lucide-react";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
+import { GoogleIcon } from "@/components/GoogleIcon";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
-import { updateUsername } from "@/lib/user-service";
+import { CARTOON_ANIMALS, getAnimalByAvatarUrl } from "@/data/animals";
+import { updateAvatar, updateUsername } from "@/lib/user-service";
 
 export default function StatsPage() {
-  const { configured, loading, firebaseUser, profile, signOut } = useAuth();
+  const {
+    configured,
+    loading,
+    firebaseUser,
+    profile,
+    isGuest,
+    authError,
+    clearError,
+    signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    signOut,
+  } = useAuth();
 
   const [usernameInput, setUsernameInput] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedOk, setSavedOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [emailMode, setEmailMode] = useState<"register" | "login">("register");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+
   if (!configured) return <FirebaseSetupNotice />;
 
-  if (loading) {
+  if (loading || !firebaseUser || !profile) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
@@ -29,11 +60,8 @@ export default function StatsPage() {
     );
   }
 
-  if (!firebaseUser || !profile) {
-    return <AuthGate subtitle="Inicia sessão para ver o teu perfil." />;
-  }
-
   const displayedUsername = usernameInput ?? profile.username;
+  const activeAnimalId = getAnimalByAvatarUrl(profile.avatarUrl)?.id ?? null;
 
   async function handleSaveUsername(e: FormEvent) {
     e.preventDefault();
@@ -55,17 +83,64 @@ export default function StatsPage() {
     }
   }
 
+  async function handleSelectAnimal(animalId: string) {
+    if (!firebaseUser || busy) return;
+    setError(null);
+    try {
+      await updateAvatar(firebaseUser.uid, `animal:${animalId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao mudar avatar.");
+    }
+  }
+
+  async function handleGoogleAuth() {
+    setAuthBusy(true);
+    clearError();
+    try {
+      await signInWithGoogle();
+    } catch {
+      // handled in authError
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleEmailSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim() || !password) return;
+    setAuthBusy(true);
+    clearError();
+    try {
+      if (emailMode === "register") {
+        await registerWithEmail(email, password);
+      } else {
+        await signInWithEmail(email, password);
+      }
+      setShowEmailForm(false);
+    } catch {
+      // handled in authError
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   const statItems = [
+    {
+      label: "Win Streak Atual",
+      value: profile.stats.currentWinStreak,
+      highlight: true,
+    },
+    {
+      label: "Melhor Win Streak",
+      value: profile.stats.bestWinStreak,
+      highlight: true,
+    },
     { label: "Partidas Jogadas", value: profile.stats.matchesPlayed },
     { label: "Vitórias como Civil", value: profile.stats.civilWins },
     { label: "Vitórias como Impostor", value: profile.stats.impostorWins },
     {
       label: "Acertos no Último Suspiro",
       value: profile.stats.impostorGuessesCorrect,
-    },
-    {
-      label: "Expulso por Engano (Civil)",
-      value: profile.stats.timesVotedOutAsCivil,
     },
   ];
 
@@ -82,9 +157,28 @@ export default function StatsPage() {
       </div>
 
       <Card accent>
-        <CardTitle subtitle="O teu nome único visível para todos os jogadores na sala.">
-          Identidade na Sala
-        </CardTitle>
+        <div className="flex items-center gap-3.5 mb-4">
+          <AnimalAvatar
+            avatarUrl={profile.avatarUrl}
+            username={profile.username}
+            size={64}
+          />
+          <div className="min-w-0">
+            <div className="font-display text-lg font-bold text-[var(--ga-text)] truncate">
+              {profile.username}
+            </div>
+            {isGuest ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono-ga px-2 py-0.5 rounded bg-[var(--ga-surface-alt)] border border-[var(--ga-border)] text-[var(--ga-text-muted)] mt-1">
+                Sessão Convidado (Temporária)
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono-ga px-2 py-0.5 rounded bg-[var(--ga-success)]/15 border border-[var(--ga-success)]/40 text-[var(--ga-success)] mt-1">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {profile.email || "Conta Guardada"}
+              </span>
+            )}
+          </div>
+        </div>
 
         <form onSubmit={handleSaveUsername} className="flex flex-col gap-3">
           <Input
@@ -119,15 +213,55 @@ export default function StatsPage() {
       </Card>
 
       <Card>
-        <CardTitle>Estatísticas da Conta</CardTitle>
+        <CardTitle subtitle="Escolhe o animal cartoon da tua personagem.">
+          Avatar Cartoon
+        </CardTitle>
+
+        <div className="grid grid-cols-4 gap-2">
+          {CARTOON_ANIMALS.map((animal) => {
+            const selected = activeAnimalId === animal.id;
+            return (
+              <button
+                key={animal.id}
+                type="button"
+                onClick={() => handleSelectAnimal(animal.id)}
+                className={`flex flex-col items-center gap-1.5 p-2 rounded-[var(--ga-radius)] border transition-all cursor-pointer ${
+                  selected
+                    ? "bg-[var(--ga-accent-soft)]/55 border-[var(--ga-accent)]"
+                    : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)] hover:border-[var(--ga-accent)]/60"
+                }`}
+              >
+                <AnimalAvatar
+                  avatarUrl={`animal:${animal.id}`}
+                  username={animal.name}
+                  size={44}
+                />
+                <span className="text-[11px] font-medium truncate w-full text-center">
+                  {animal.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card>
+        <CardTitle>Estatísticas & Win Streaks</CardTitle>
         <div className="grid grid-cols-2 gap-2.5">
           {statItems.map((item) => (
             <div
               key={item.label}
-              className="rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border)] p-3"
+              className={`rounded-[var(--ga-radius)] border p-3 ${
+                item.highlight
+                  ? "bg-[var(--ga-accent-soft)]/30 border-[var(--ga-accent)]/50"
+                  : "bg-[var(--ga-surface-alt)] border-[var(--ga-border)]"
+              }`}
             >
-              <div className="font-mono-ga text-2xl font-bold text-[var(--ga-text)]">
-                {item.value}
+              <div className="flex items-center gap-1.5 font-mono-ga text-2xl font-bold text-[var(--ga-text)]">
+                {item.highlight && (
+                  <Flame className="w-5 h-5 text-[var(--ga-accent)]" />
+                )}
+                <span>{item.value}</span>
               </div>
               <div className="text-xs text-[var(--ga-text-muted)] mt-0.5">
                 {item.label}
@@ -137,10 +271,113 @@ export default function StatsPage() {
         </div>
       </Card>
 
-      <Button type="button" variant="danger" fullWidth onClick={signOut}>
-        <LogOut className="w-4 h-4" />
-        Terminar Sessão
-      </Button>
+      {isGuest ? (
+        <Card>
+          <CardTitle subtitle="Opcional: inicia sessão para não perderes as tuas Win Streaks, nome e baralhos se mudares de telemóvel.">
+            Guardar Progresso na Conta
+          </CardTitle>
+
+          <div className="flex flex-col gap-2.5">
+            <Button
+              type="button"
+              variant="secondary"
+              fullWidth
+              disabled={authBusy}
+              onClick={handleGoogleAuth}
+            >
+              <GoogleIcon size={18} />
+              Continuar com Google
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              fullWidth
+              onClick={() => {
+                clearError();
+                setShowEmailForm((v) => !v);
+              }}
+            >
+              <Mail className="w-4 h-4" />
+              {showEmailForm ? "Esconder Email" : "Ou usar Email e Palavra-passe"}
+            </Button>
+
+            {showEmailForm && (
+              <form
+                onSubmit={handleEmailSubmit}
+                className="flex flex-col gap-2.5 pt-2 border-t border-[var(--ga-border)]"
+              >
+                <Input
+                  id="profile-email"
+                  type="email"
+                  label="Email"
+                  placeholder="tu@exemplo.com"
+                  value={email}
+                  onChange={(e) => {
+                    clearError();
+                    setEmail(e.target.value);
+                  }}
+                  required
+                />
+                <Input
+                  id="profile-password"
+                  type="password"
+                  label="Palavra-passe"
+                  placeholder="Mínimo 6 caracteres"
+                  value={password}
+                  onChange={(e) => {
+                    clearError();
+                    setPassword(e.target.value);
+                  }}
+                  minLength={6}
+                  required
+                />
+
+                <Button type="submit" fullWidth disabled={authBusy}>
+                  {emailMode === "register" ? (
+                    <>
+                      <UserPlus className="w-4 h-4" />
+                      Guardar esta Sessão com Email
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="w-4 h-4" />
+                      Entrar numa Conta Existente
+                    </>
+                  )}
+                </Button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearError();
+                    setEmailMode(
+                      emailMode === "register" ? "login" : "register"
+                    );
+                  }}
+                  className="text-xs text-[var(--ga-accent)] hover:underline text-center py-1 cursor-pointer"
+                >
+                  {emailMode === "register"
+                    ? "Já tens conta? Entrar na conta existente"
+                    : "Queres guardar esta sessão convidado? Criar conta"}
+                </button>
+              </form>
+            )}
+
+            {authError && (
+              <div className="text-xs text-[var(--ga-danger)] bg-[var(--ga-danger)]/10 border border-[var(--ga-danger)]/30 rounded-[var(--ga-radius)] px-3 py-2">
+                {authError}
+              </div>
+            )}
+          </div>
+        </Card>
+      ) : (
+        <Button type="button" variant="danger" fullWidth onClick={signOut}>
+          <LogOut className="w-4 h-4" />
+          Terminar Sessão (Voltar a Convidado)
+        </Button>
+      )}
     </div>
   );
 }

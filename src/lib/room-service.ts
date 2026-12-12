@@ -16,13 +16,18 @@ import {
   buildRevealedPlayers,
   DEFAULT_ROOM_SETTINGS,
   generateRoomCode,
+  getNextRotatedModerator,
   resolveLastGuess,
   resolvePostVoteState,
   sanitizeSettings,
+  tallyModeratorElection,
   type CustomWordInput,
 } from "@/lib/game-engine";
 import type {
+  GameMode,
   LastGuessDoc,
+  ModNominationDoc,
+  ModVoteDoc,
   PrivateRoundState,
   RoomDoc,
   RoomPlayer,
@@ -44,11 +49,23 @@ function createId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function createRoom(
-  leaderId: string,
-  leaderUsername: string
-): Promise<string> {
+export interface CreateRoomParams {
+  leaderId: string;
+  leaderUsername: string;
+  leaderAvatarUrl: string | null;
+  roomName: string;
+  gameMode: GameMode;
+}
+
+export async function createRoom(params: CreateRoomParams): Promise<string> {
   const db = requireDb();
+  const {
+    leaderId,
+    leaderUsername,
+    leaderAvatarUrl,
+    roomName,
+    gameMode,
+  } = params;
 
   let roomCode = generateRoomCode();
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -58,9 +75,16 @@ export async function createRoom(
   }
 
   const now = Date.now();
+  const cleanName = roomName.trim().slice(0, 60) || `Sala ${roomCode}`;
+  const settings: RoomSettings =
+    gameMode === "MODERATOR"
+      ? { ...DEFAULT_ROOM_SETTINGS, leaderIsPlaying: false, source: "CUSTOM" }
+      : { ...DEFAULT_ROOM_SETTINGS, leaderIsPlaying: true, source: "PRESET" };
+
   const leaderPlayer: RoomPlayer = {
     userId: leaderId,
     username: leaderUsername,
+    avatarUrl: leaderAvatarUrl ?? null,
     isLeader: true,
     isAlive: true,
     hasVoted: false,
@@ -69,12 +93,16 @@ export async function createRoom(
 
   const roomDoc: RoomDoc = {
     roomCode,
+    roomName: cleanName,
+    gameMode,
     leaderId,
+    moderatorId: leaderId,
+    modElectionCandidates: [],
     status: "LOBBY",
     matchId: createId(),
     roundNumber: 1,
     voteRound: 0,
-    settings: { ...DEFAULT_ROOM_SETTINGS },
+    settings,
     players: [leaderPlayer],
     playerIds: [leaderId],
     turnOrder: [],
@@ -93,7 +121,8 @@ export async function createRoom(
 export async function joinRoom(
   rawRoomCode: string,
   userId: string,
-  username: string
+  username: string,
+  avatarUrl: string | null
 ): Promise<string> {
   const db = requireDb();
   const roomCode = rawRoomCode.trim().toUpperCase();
@@ -121,6 +150,7 @@ export async function joinRoom(
     const nextPlayer: RoomPlayer = {
       userId,
       username,
+      avatarUrl: avatarUrl ?? null,
       isLeader: false,
       isAlive: true,
       hasVoted: false,
@@ -186,6 +216,8 @@ export async function kickPlayer(
     tx.update(roomRef, {
       players: nextPlayers,
       playerIds: nextPlayerIds,
+      moderatorId:
+        room.moderatorId === targetUserId ? room.leaderId : room.moderatorId,
       settings: nextSettings,
       updatedAt: Date.now(),
     });
@@ -195,12 +227,14 @@ export async function kickPlayer(
 export async function updateRoomSettings(
   roomCode: string,
   nextSettings: RoomSettings,
-  playerCount: number
+  playerCount: number,
+  extra?: Partial<Pick<RoomDoc, "gameMode" | "moderatorId">>
 ): Promise<void> {
   const db = requireDb();
   const sanitized = sanitizeSettings(nextSettings, playerCount);
   await updateDoc(doc(db, "rooms", roomCode), {
     settings: sanitized,
+    ...(extra ?? {}),
     updatedAt: Date.now(),
   });
 }
@@ -219,6 +253,7 @@ export async function cancelRoleAssignmentToLobby(
   const db = requireDb();
   await updateDoc(doc(db, "rooms", roomCode), {
     status: "LOBBY",
+    lastRoundBanner: null,
     updatedAt: Date.now(),
   });
 }
@@ -255,6 +290,7 @@ export async function launchRound(params: {
     matchId,
     players: room.players,
     settings: room.settings,
+    moderatorId: room.moderatorId,
     candidatePairs,
     customInput,
     usedPairKeys,
@@ -262,13 +298,16 @@ export async function launchRound(params: {
 
   const batch = writeBatch(db);
 
-  // Clean up any previous votes & receipts
-  const [votesSnap, receiptsSnap] = await Promise.all([
+  const [votesSnap, receiptsSnap, nomsSnap, modVotesSnap] = await Promise.all([
     getDocs(collection(db, "rooms", room.roomCode, "votes")),
     getDocs(collection(db, "rooms", room.roomCode, "voteReceipts")),
+    getDocs(collection(db, "rooms", room.roomCode, "modNominations")),
+    getDocs(collection(db, "rooms", room.roomCode, "modVotes")),
   ]);
   votesSnap.forEach((d) => batch.delete(d.ref));
   receiptsSnap.forEach((d) => batch.delete(d.ref));
+  nomsSnap.forEach((d) => batch.delete(d.ref));
+  modVotesSnap.forEach((d) => batch.delete(d.ref));
 
   for (const [uid, secret] of Object.entries(assigned.secretsByUserId)) {
     batch.set(doc(db, "rooms", room.roomCode, "secrets", uid), secret);
@@ -281,6 +320,7 @@ export async function launchRound(params: {
     matchId,
     roundNumber: 1,
     voteRound: 0,
+    modElectionCandidates: [],
     players: assigned.players,
     turnOrder: assigned.turnOrder,
     currentTurnIdx: 0,
@@ -531,15 +571,205 @@ export async function endMatchEarly(roomCode: string): Promise<void> {
   });
 }
 
+export async function toggleModNomination(params: {
+  roomCode: string;
+  matchId: string;
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  currentlyNominated: boolean;
+}): Promise<void> {
+  const db = requireDb();
+  const {
+    roomCode,
+    matchId,
+    userId,
+    username,
+    avatarUrl,
+    currentlyNominated,
+  } = params;
+
+  const nomRef = doc(db, "rooms", roomCode, "modNominations", userId);
+  if (currentlyNominated) {
+    await deleteDoc(nomRef);
+    return;
+  }
+
+  const payload: ModNominationDoc = {
+    userId,
+    username,
+    avatarUrl: avatarUrl ?? null,
+    matchId,
+    nominatedAt: Date.now(),
+  };
+  await setDoc(nomRef, payload);
+}
+
+export async function proceedToNextModeratorRound(
+  room: RoomDoc,
+  nominatedUserIds: string[]
+): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", room.roomCode);
+
+  const validCandidates = nominatedUserIds.filter((id) =>
+    room.playerIds.includes(id)
+  );
+
+  const batch = writeBatch(db);
+  const [nomsSnap, modVotesSnap] = await Promise.all([
+    getDocs(collection(db, "rooms", room.roomCode, "modNominations")),
+    getDocs(collection(db, "rooms", room.roomCode, "modVotes")),
+  ]);
+  nomsSnap.forEach((d) => batch.delete(d.ref));
+  modVotesSnap.forEach((d) => batch.delete(d.ref));
+
+  if (validCandidates.length >= 2) {
+    batch.update(roomRef, {
+      status: "MODERATOR_ELECTION",
+      modElectionCandidates: validCandidates,
+      revealedData: null,
+      lastRoundBanner: null,
+      updatedAt: Date.now(),
+    });
+    await batch.commit();
+    return;
+  }
+
+  const nextModId =
+    validCandidates.length === 1
+      ? validCandidates[0]!
+      : getNextRotatedModerator(room.players, room.moderatorId);
+
+  const nextModPlayer = room.players.find((p) => p.userId === nextModId);
+
+  batch.update(roomRef, {
+    moderatorId: nextModId,
+    modElectionCandidates: [],
+    status: "ROLE_ASSIGNMENT",
+    roundNumber: 1,
+    voteRound: 0,
+    turnOrder: [],
+    currentTurnIdx: 0,
+    pendingLastGuess: null,
+    revealedData: null,
+    lastRoundBanner: {
+      type: "MODERATOR_ELECTED",
+      eliminatedUserId: null,
+      eliminatedUsername: nextModPlayer?.username ?? null,
+      eliminatedRole: null,
+      message:
+        validCandidates.length === 1
+          ? `${nextModPlayer?.username ?? "Jogador"} candidatou-se e é o novo Moderador!`
+          : `Rotação automática: agora é a vez de ${nextModPlayer?.username ?? "Jogador"} moderar.`,
+    },
+    players: room.players.map((p) => ({
+      ...p,
+      isAlive: true,
+      hasVoted: false,
+    })),
+    updatedAt: Date.now(),
+  });
+
+  await batch.commit();
+}
+
+export async function submitModVote(params: {
+  roomCode: string;
+  matchId: string;
+  voterId: string;
+  candidateId: string;
+}): Promise<void> {
+  const db = requireDb();
+  const { roomCode, matchId, voterId, candidateId } = params;
+  const payload: ModVoteDoc = {
+    voterId,
+    candidateId,
+    matchId,
+    votedAt: Date.now(),
+  };
+  await setDoc(doc(db, "rooms", roomCode, "modVotes", voterId), payload);
+}
+
+export async function finalizeModeratorElection(roomCode: string): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", roomCode);
+
+  const [roomSnap, votesSnap] = await Promise.all([
+    getDoc(roomRef),
+    getDocs(collection(db, "rooms", roomCode, "modVotes")),
+  ]);
+
+  if (!roomSnap.exists()) return;
+  const room = roomSnap.data() as RoomDoc;
+  if (room.status !== "MODERATOR_ELECTION") return;
+
+  const votes: ModVoteDoc[] = [];
+  votesSnap.forEach((d) => {
+    const v = d.data() as ModVoteDoc;
+    if (v.matchId === room.matchId) {
+      votes.push(v);
+    }
+  });
+
+  const result = tallyModeratorElection(
+    votes,
+    room.modElectionCandidates,
+    room.playerIds
+  );
+
+  const winnerPlayer = room.players.find((p) => p.userId === result.winnerId);
+  const batch = writeBatch(db);
+  votesSnap.forEach((d) => batch.delete(d.ref));
+
+  batch.update(roomRef, {
+    moderatorId: result.winnerId,
+    modElectionCandidates: [],
+    status: "ROLE_ASSIGNMENT",
+    roundNumber: 1,
+    voteRound: 0,
+    turnOrder: [],
+    currentTurnIdx: 0,
+    pendingLastGuess: null,
+    revealedData: null,
+    lastRoundBanner: {
+      type: "MODERATOR_ELECTED",
+      eliminatedUserId: null,
+      eliminatedUsername: winnerPlayer?.username ?? null,
+      eliminatedRole: null,
+      message: result.wasTieBreak
+        ? `Empate na eleição! Por sorteio, ${winnerPlayer?.username ?? "Jogador"} foi eleito Moderador.`
+        : `${winnerPlayer?.username ?? "Jogador"} venceu a votação para Moderador!`,
+    },
+    players: room.players.map((p) => ({
+      ...p,
+      isAlive: true,
+      hasVoted: false,
+    })),
+    updatedAt: Date.now(),
+  });
+
+  await batch.commit();
+}
+
 export async function resetToLobby(
   roomCode: string,
   players: RoomPlayer[]
 ): Promise<void> {
   const db = requireDb();
-  await updateDoc(doc(db, "rooms", roomCode), {
+  const batch = writeBatch(db);
+  const [nomsSnap, modVotesSnap] = await Promise.all([
+    getDocs(collection(db, "rooms", roomCode, "modNominations")),
+    getDocs(collection(db, "rooms", roomCode, "modVotes")),
+  ]);
+  nomsSnap.forEach((d) => batch.delete(d.ref));
+  modVotesSnap.forEach((d) => batch.delete(d.ref));
+
+  batch.update(doc(db, "rooms", roomCode), {
     status: "LOBBY",
     roundNumber: 1,
     voteRound: 0,
+    modElectionCandidates: [],
     turnOrder: [],
     currentTurnIdx: 0,
     pendingLastGuess: null,
@@ -552,4 +782,6 @@ export async function resetToLobby(
     })),
     updatedAt: Date.now(),
   });
+
+  await batch.commit();
 }

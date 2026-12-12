@@ -5,16 +5,23 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  getRedirectResult,
   GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
   onAuthStateChanged,
   signInAnonymously,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   type User,
 } from "firebase/auth";
@@ -24,7 +31,7 @@ import {
   getFirebaseDb,
   isFirebaseConfigured,
 } from "@/lib/firebase";
-import { ensureUserProfile } from "@/lib/user-service";
+import { ensureUserProfile, updateUserEmail } from "@/lib/user-service";
 import type { UserProfile } from "@/types/game";
 
 interface AuthContextValue {
@@ -32,6 +39,7 @@ interface AuthContextValue {
   loading: boolean;
   firebaseUser: User | null;
   profile: UserProfile | null;
+  isGuest: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -46,6 +54,7 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   firebaseUser: null,
   profile: null,
+  isGuest: true,
   authError: null,
   signInWithGoogle: async () => {},
   signInWithEmail: async () => {},
@@ -63,13 +72,21 @@ function formatAuthError(err: unknown): string {
     case "auth/user-not-found":
       return "Email ou palavra-passe inválidos.";
     case "auth/email-already-in-use":
-      return "Já existe uma conta com este email.";
+      return "Já existe uma conta com este email. Usa 'Entrar' em vez de 'Criar Conta'.";
     case "auth/weak-password":
       return "A palavra-passe deve ter pelo menos 6 caracteres.";
     case "auth/popup-closed-by-user":
-      return "Login com Google cancelado.";
+      return "Janela da Google fechada antes de concluir o login.";
+    case "auth/popup-blocked":
+      return "O browser bloqueou a janela pop-up. A tentar redirecionar...";
+    case "auth/unauthorized-domain":
+      return "Este domínio não está autorizado no Firebase Authentication.";
     case "auth/operation-not-allowed":
       return "Este método de autenticação não está ativo no Firebase Console.";
+    case "auth/network-request-failed":
+      return "Sem ligação à internet. Verifica a tua rede.";
+    case "auth/internal-error":
+      return "Erro interno ao contactar a Google. Verifica se as cookies de terceiros estão ativas.";
     default:
       return err instanceof Error ? err.message : "Erro ao autenticar.";
   }
@@ -81,6 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  const autoGuestInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!configured) {
@@ -95,6 +114,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    getRedirectResult(auth)
+      .then(async (res) => {
+        if (res?.user?.email) {
+          await updateUserEmail(res.user.uid, res.user.email);
+        }
+      })
+      .catch((err) => {
+        setAuthError(formatAuthError(err));
+      });
+
     let unsubProfile: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
@@ -103,12 +132,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unsubProfile = null;
       }
 
-      setFirebaseUser(user);
       if (!user) {
+        setFirebaseUser(null);
         setProfile(null);
-        setLoading(false);
+        if (!autoGuestInFlightRef.current) {
+          autoGuestInFlightRef.current = true;
+          signInAnonymously(auth)
+            .catch((err) => {
+              setAuthError(formatAuthError(err));
+              setLoading(false);
+            })
+            .finally(() => {
+              autoGuestInFlightRef.current = false;
+            });
+        }
         return;
       }
+
+      setFirebaseUser(user);
 
       try {
         const ensured = await ensureUserProfile(user);
@@ -145,9 +186,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const auth = getFirebaseAuth();
     if (!auth) return;
     setAuthError(null);
+
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
     try {
-      await signInWithPopup(auth, new GoogleAuthProvider());
+      if (auth.currentUser?.isAnonymous) {
+        try {
+          const result = await linkWithPopup(auth.currentUser, provider);
+          if (result.user.email) {
+            await updateUserEmail(result.user.uid, result.user.email);
+          }
+          setFirebaseUser(auth.currentUser);
+          return;
+        } catch (linkErr) {
+          const code = (linkErr as { code?: string })?.code ?? "";
+          if (
+            code === "auth/credential-already-in-use" ||
+            code === "auth/email-already-in-use"
+          ) {
+            const credential = GoogleAuthProvider.credentialFromError(
+              linkErr as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]
+            );
+            if (credential) {
+              await signInWithCredential(auth, credential);
+              return;
+            }
+            await signInWithPopup(auth, provider);
+            return;
+          }
+          if (
+            code === "auth/popup-blocked" ||
+            code === "auth/operation-not-supported-in-this-environment"
+          ) {
+            await signInWithRedirect(auth, provider);
+            return;
+          }
+          throw linkErr;
+        }
+      }
+
+      const result = await signInWithPopup(auth, provider);
+      if (result.user.email) {
+        await updateUserEmail(result.user.uid, result.user.email);
+      }
     } catch (err) {
+      const code = (err as { code?: string })?.code ?? "";
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/operation-not-supported-in-this-environment"
+      ) {
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirErr) {
+          setAuthError(formatAuthError(redirErr));
+          throw redirErr;
+        }
+      }
       setAuthError(formatAuthError(err));
       throw err;
     }
@@ -170,8 +266,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const auth = getFirebaseAuth();
       if (!auth) return;
       setAuthError(null);
+      const cleanEmail = email.trim();
       try {
-        await createUserWithEmailAndPassword(auth, email.trim(), password);
+        if (auth.currentUser?.isAnonymous) {
+          const cred = EmailAuthProvider.credential(cleanEmail, password);
+          const linked = await linkWithCredential(auth.currentUser, cred);
+          await updateUserEmail(linked.user.uid, cleanEmail);
+          setFirebaseUser(auth.currentUser);
+          return;
+        }
+        await createUserWithEmailAndPassword(auth, cleanEmail, password);
       } catch (err) {
         setAuthError(formatAuthError(err));
         throw err;
@@ -195,6 +299,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const auth = getFirebaseAuth();
     if (!auth) return;
+    setAuthError(null);
     await firebaseSignOut(auth);
   }, []);
 
@@ -207,6 +312,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         firebaseUser,
         profile,
+        isGuest: Boolean(firebaseUser?.isAnonymous),
         authError,
         signInWithGoogle,
         signInWithEmail,

@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Layers, Moon, Sun } from "lucide-react";
+import { Layers, Moon, Sun } from "lucide-react";
+import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { GALogo } from "@/components/GALogo";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
 
 export function AppHeader() {
   const { theme, toggleTheme } = useTheme();
-  const { firebaseUser } = useAuth();
+  const { profile } = useAuth();
   const pathname = usePathname();
 
   const navLinkClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 px-2.5 py-2 rounded-[var(--ga-radius)] text-xs font-medium transition-colors min-h-[38px] ${
+    `inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--ga-radius)] text-xs font-medium transition-colors min-h-[38px] ${
       active
         ? "bg-[var(--ga-accent-soft)] text-[var(--ga-accent-soft-text)]"
         : "text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:bg-[var(--ga-surface-alt)]"
@@ -24,7 +25,7 @@ export function AppHeader() {
       <div className="max-w-[540px] mx-auto px-4 py-3 flex items-center justify-between gap-2">
         <Link
           href="/"
-          className="inline-flex items-center gap-2.5 text-[var(--ga-text)] hover:opacity-90 transition-opacity"
+          className="inline-flex items-center gap-2.5 text-[var(--ga-text)] hover:opacity-90 transition-opacity shrink-0"
         >
           <GALogo size={28} />
           <div className="flex flex-col leading-none">
@@ -37,24 +38,28 @@ export function AppHeader() {
           </div>
         </Link>
 
-        <nav className="flex items-center gap-1" aria-label="Navegação principal">
-          {firebaseUser && (
+        <nav className="flex items-center gap-1.5 min-w-0" aria-label="Navegação principal">
+          {profile && (
             <>
               <Link
                 href="/decks"
                 className={navLinkClass(pathname === "/decks")}
                 title="Baralhos Personalizados"
               >
-                <Layers className="w-4 h-4" />
-                <span className="hidden xs:inline sm:inline">Baralhos</span>
+                <Layers className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Baralhos</span>
               </Link>
               <Link
                 href="/stats"
-                className={navLinkClass(pathname === "/stats")}
-                title="Estatísticas e Perfil"
+                className={`${navLinkClass(pathname === "/stats")} max-w-[148px]`}
+                title="Perfil, Avatar e Estatísticas"
               >
-                <BarChart3 className="w-4 h-4" />
-                <span className="hidden xs:inline sm:inline">Perfil</span>
+                <AnimalAvatar
+                  avatarUrl={profile.avatarUrl}
+                  username={profile.username}
+                  size={24}
+                />
+                <span className="truncate">{profile.username}</span>
               </Link>
             </>
           )}
@@ -65,7 +70,7 @@ export function AppHeader() {
             aria-label={
               theme === "dark" ? "Mudar para tema claro" : "Mudar para tema escuro"
             }
-            className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--ga-radius)] border border-[var(--ga-border)] bg-[var(--ga-surface)] text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:border-[var(--ga-accent)] transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--ga-radius)] border border-[var(--ga-border)] bg-[var(--ga-surface)] text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:border-[var(--ga-accent)] transition-colors cursor-pointer shrink-0"
           >
             {theme === "dark" ? (
               <Sun className="w-4 h-4" />
