@@ -1,4 +1,6 @@
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -131,38 +133,46 @@ export async function joinRoom(
   }
 
   const roomRef = doc(db, "rooms", roomCode);
+  const snap = await getDoc(roomRef);
+  if (!snap.exists()) {
+    throw new Error("Sala não encontrada. Verifica o código.");
+  }
 
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    if (!snap.exists()) {
-      throw new Error("Sala não encontrada. Verifica o código.");
-    }
+  const room = snap.data() as RoomDoc;
+  if (room.playerIds.includes(userId)) {
+    return roomCode;
+  }
 
-    const room = snap.data() as RoomDoc;
-    if (room.playerIds.includes(userId)) {
-      return;
-    }
+  if (room.status !== "LOBBY") {
+    throw new Error("Esta partida já começou. Só é possível entrar no Lobby.");
+  }
 
-    if (room.status !== "LOBBY") {
-      throw new Error("Esta partida já começou. Só é possível entrar no Lobby.");
-    }
+  const nextPlayer: RoomPlayer = {
+    userId,
+    username,
+    avatarUrl: avatarUrl ?? null,
+    isLeader: false,
+    isAlive: true,
+    hasVoted: false,
+    turnIndex: room.players.length,
+  };
 
-    const nextPlayer: RoomPlayer = {
-      userId,
-      username,
-      avatarUrl: avatarUrl ?? null,
-      isLeader: false,
-      isAlive: true,
-      hasVoted: false,
-      turnIndex: room.players.length,
-    };
-
-    tx.update(roomRef, {
-      players: [...room.players, nextPlayer],
-      playerIds: [...room.playerIds, userId],
+  try {
+    await updateDoc(roomRef, {
+      players: arrayUnion(nextPlayer),
+      playerIds: arrayUnion(userId),
       updatedAt: Date.now(),
     });
-  });
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? "";
+    if (code === "permission-denied") {
+      const recheck = await getDoc(roomRef);
+      if (recheck.exists() && (recheck.data() as RoomDoc).playerIds.includes(userId)) {
+        return roomCode;
+      }
+    }
+    throw err;
+  }
 
   return roomCode;
 }
@@ -182,17 +192,13 @@ export async function leaveRoom(
     return;
   }
 
-  await runTransaction(db, async (tx) => {
-    const currentSnap = await tx.get(roomRef);
-    if (!currentSnap.exists()) return;
-    const current = currentSnap.data() as RoomDoc;
-    const nextPlayers = current.players.filter((p) => p.userId !== userId);
-    const nextPlayerIds = current.playerIds.filter((id) => id !== userId);
-    tx.update(roomRef, {
-      players: nextPlayers,
-      playerIds: nextPlayerIds,
-      updatedAt: Date.now(),
-    });
+  const myPlayer = room.players.find((p) => p.userId === userId);
+  if (!myPlayer) return;
+
+  await updateDoc(roomRef, {
+    players: arrayRemove(myPlayer),
+    playerIds: arrayRemove(userId),
+    updatedAt: Date.now(),
   });
 }
 
