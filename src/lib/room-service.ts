@@ -1,0 +1,555 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from "firebase/firestore";
+import { getPairsByCategory } from "@/data/wordPairs";
+import { getFirebaseDb } from "@/lib/firebase";
+import {
+  assignRoundRoles,
+  buildRevealedPlayers,
+  DEFAULT_ROOM_SETTINGS,
+  generateRoomCode,
+  resolveLastGuess,
+  resolvePostVoteState,
+  sanitizeSettings,
+  type CustomWordInput,
+} from "@/lib/game-engine";
+import type {
+  LastGuessDoc,
+  PrivateRoundState,
+  RoomDoc,
+  RoomPlayer,
+  RoomSettings,
+  VoteDoc,
+  WordPair,
+} from "@/types/game";
+
+function requireDb() {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase não configurado.");
+  return db;
+}
+
+function createId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export async function createRoom(
+  leaderId: string,
+  leaderUsername: string
+): Promise<string> {
+  const db = requireDb();
+
+  let roomCode = generateRoomCode();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const existing = await getDoc(doc(db, "rooms", roomCode));
+    if (!existing.exists()) break;
+    roomCode = generateRoomCode();
+  }
+
+  const now = Date.now();
+  const leaderPlayer: RoomPlayer = {
+    userId: leaderId,
+    username: leaderUsername,
+    isLeader: true,
+    isAlive: true,
+    hasVoted: false,
+    turnIndex: 0,
+  };
+
+  const roomDoc: RoomDoc = {
+    roomCode,
+    leaderId,
+    status: "LOBBY",
+    matchId: createId(),
+    roundNumber: 1,
+    voteRound: 0,
+    settings: { ...DEFAULT_ROOM_SETTINGS },
+    players: [leaderPlayer],
+    playerIds: [leaderId],
+    turnOrder: [],
+    currentTurnIdx: 0,
+    pendingLastGuess: null,
+    lastRoundBanner: null,
+    revealedData: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await setDoc(doc(db, "rooms", roomCode), roomDoc);
+  return roomCode;
+}
+
+export async function joinRoom(
+  rawRoomCode: string,
+  userId: string,
+  username: string
+): Promise<string> {
+  const db = requireDb();
+  const roomCode = rawRoomCode.trim().toUpperCase();
+  if (!roomCode || roomCode.length !== 4) {
+    throw new Error("O código da sala deve ter 4 caracteres.");
+  }
+
+  const roomRef = doc(db, "rooms", roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) {
+      throw new Error("Sala não encontrada. Verifica o código.");
+    }
+
+    const room = snap.data() as RoomDoc;
+    if (room.playerIds.includes(userId)) {
+      return;
+    }
+
+    if (room.status !== "LOBBY") {
+      throw new Error("Esta partida já começou. Só é possível entrar no Lobby.");
+    }
+
+    const nextPlayer: RoomPlayer = {
+      userId,
+      username,
+      isLeader: false,
+      isAlive: true,
+      hasVoted: false,
+      turnIndex: room.players.length,
+    };
+
+    tx.update(roomRef, {
+      players: [...room.players, nextPlayer],
+      playerIds: [...room.playerIds, userId],
+      updatedAt: Date.now(),
+    });
+  });
+
+  return roomCode;
+}
+
+export async function leaveRoom(
+  roomCode: string,
+  userId: string
+): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", roomCode);
+  const snap = await getDoc(roomRef);
+  if (!snap.exists()) return;
+
+  const room = snap.data() as RoomDoc;
+  if (room.leaderId === userId) {
+    await deleteDoc(roomRef);
+    return;
+  }
+
+  await runTransaction(db, async (tx) => {
+    const currentSnap = await tx.get(roomRef);
+    if (!currentSnap.exists()) return;
+    const current = currentSnap.data() as RoomDoc;
+    const nextPlayers = current.players.filter((p) => p.userId !== userId);
+    const nextPlayerIds = current.playerIds.filter((id) => id !== userId);
+    tx.update(roomRef, {
+      players: nextPlayers,
+      playerIds: nextPlayerIds,
+      updatedAt: Date.now(),
+    });
+  });
+}
+
+export async function kickPlayer(
+  roomCode: string,
+  targetUserId: string
+): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (targetUserId === room.leaderId) return;
+
+    const nextPlayers = room.players.filter((p) => p.userId !== targetUserId);
+    const nextPlayerIds = room.playerIds.filter((id) => id !== targetUserId);
+    const nextSettings = sanitizeSettings(room.settings, nextPlayers.length);
+
+    tx.update(roomRef, {
+      players: nextPlayers,
+      playerIds: nextPlayerIds,
+      settings: nextSettings,
+      updatedAt: Date.now(),
+    });
+  });
+}
+
+export async function updateRoomSettings(
+  roomCode: string,
+  nextSettings: RoomSettings,
+  playerCount: number
+): Promise<void> {
+  const db = requireDb();
+  const sanitized = sanitizeSettings(nextSettings, playerCount);
+  await updateDoc(doc(db, "rooms", roomCode), {
+    settings: sanitized,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function enterRoleAssignment(roomCode: string): Promise<void> {
+  const db = requireDb();
+  await updateDoc(doc(db, "rooms", roomCode), {
+    status: "ROLE_ASSIGNMENT",
+    updatedAt: Date.now(),
+  });
+}
+
+export async function cancelRoleAssignmentToLobby(
+  roomCode: string
+): Promise<void> {
+  const db = requireDb();
+  await updateDoc(doc(db, "rooms", roomCode), {
+    status: "LOBBY",
+    updatedAt: Date.now(),
+  });
+}
+
+export async function launchRound(params: {
+  room: RoomDoc;
+  customInput?: CustomWordInput;
+  userDeckPairs?: WordPair[];
+}): Promise<void> {
+  const db = requireDb();
+  const { room, customInput, userDeckPairs } = params;
+
+  const privateRef = doc(db, "rooms", room.roomCode, "private", "roundState");
+  let usedPairKeys: string[] = [];
+  try {
+    const privateSnap = await getDoc(privateRef);
+    if (privateSnap.exists()) {
+      const prevPrivate = privateSnap.data() as Partial<PrivateRoundState>;
+      usedPairKeys = Array.isArray(prevPrivate.usedPairKeys)
+        ? prevPrivate.usedPairKeys
+        : [];
+    }
+  } catch {
+    usedPairKeys = [];
+  }
+
+  const candidatePairs =
+    room.settings.source === "USER_DECK"
+      ? userDeckPairs ?? []
+      : getPairsByCategory(room.settings.selectedCategory);
+
+  const matchId = createId();
+  const assigned = assignRoundRoles({
+    matchId,
+    players: room.players,
+    settings: room.settings,
+    candidatePairs,
+    customInput,
+    usedPairKeys,
+  });
+
+  const batch = writeBatch(db);
+
+  // Clean up any previous votes & receipts
+  const [votesSnap, receiptsSnap] = await Promise.all([
+    getDocs(collection(db, "rooms", room.roomCode, "votes")),
+    getDocs(collection(db, "rooms", room.roomCode, "voteReceipts")),
+  ]);
+  votesSnap.forEach((d) => batch.delete(d.ref));
+  receiptsSnap.forEach((d) => batch.delete(d.ref));
+
+  for (const [uid, secret] of Object.entries(assigned.secretsByUserId)) {
+    batch.set(doc(db, "rooms", room.roomCode, "secrets", uid), secret);
+  }
+
+  batch.set(privateRef, assigned.privateRoundState);
+
+  batch.update(doc(db, "rooms", room.roomCode), {
+    status: "CLUE_ROUND",
+    matchId,
+    roundNumber: 1,
+    voteRound: 0,
+    players: assigned.players,
+    turnOrder: assigned.turnOrder,
+    currentTurnIdx: 0,
+    pendingLastGuess: null,
+    lastRoundBanner: null,
+    revealedData: null,
+    updatedAt: Date.now(),
+  });
+
+  await batch.commit();
+}
+
+export async function advanceTurn(
+  roomCode: string,
+  nextTurnIdx: number
+): Promise<void> {
+  const db = requireDb();
+  await updateDoc(doc(db, "rooms", roomCode), {
+    currentTurnIdx: nextTurnIdx,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function startVoting(room: RoomDoc): Promise<void> {
+  const db = requireDb();
+  const batch = writeBatch(db);
+
+  const [votesSnap, receiptsSnap] = await Promise.all([
+    getDocs(collection(db, "rooms", room.roomCode, "votes")),
+    getDocs(collection(db, "rooms", room.roomCode, "voteReceipts")),
+  ]);
+  votesSnap.forEach((d) => batch.delete(d.ref));
+  receiptsSnap.forEach((d) => batch.delete(d.ref));
+
+  batch.update(doc(db, "rooms", room.roomCode), {
+    status: "VOTING",
+    voteRound: room.voteRound + 1,
+    players: room.players.map((p) => ({ ...p, hasVoted: false })),
+    lastRoundBanner: null,
+    updatedAt: Date.now(),
+  });
+
+  await batch.commit();
+}
+
+export async function startAnotherClueRound(room: RoomDoc): Promise<void> {
+  const db = requireDb();
+  const aliveIds = room.players.filter((p) => p.isAlive).map((p) => p.userId);
+  const shuffled = [...aliveIds];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = shuffled[i]!;
+    shuffled[i] = shuffled[j]!;
+    shuffled[j] = tmp;
+  }
+
+  await updateDoc(doc(db, "rooms", room.roomCode), {
+    status: "CLUE_ROUND",
+    roundNumber: room.roundNumber + 1,
+    turnOrder: shuffled,
+    currentTurnIdx: 0,
+    lastRoundBanner: null,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function submitVote(params: {
+  roomCode: string;
+  voterId: string;
+  targetId: string;
+  voteRound: number;
+}): Promise<void> {
+  const db = requireDb();
+  const { roomCode, voterId, targetId, voteRound } = params;
+  const now = Date.now();
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, "rooms", roomCode, "votes", voterId), {
+    voterId,
+    targetId,
+    voteRound,
+    votedAt: now,
+  });
+  batch.set(doc(db, "rooms", roomCode, "voteReceipts", voterId), {
+    voterId,
+    voteRound,
+    votedAt: now,
+  });
+
+  await batch.commit();
+}
+
+export async function finalizeVoting(roomCode: string): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", roomCode);
+  const privateRef = doc(db, "rooms", roomCode, "private", "roundState");
+
+  const [roomSnap, privateSnap, votesSnap, receiptsSnap] = await Promise.all([
+    getDoc(roomRef),
+    getDoc(privateRef),
+    getDocs(collection(db, "rooms", roomCode, "votes")),
+    getDocs(collection(db, "rooms", roomCode, "voteReceipts")),
+  ]);
+
+  if (!roomSnap.exists() || !privateSnap.exists()) return;
+  const room = roomSnap.data() as RoomDoc;
+  if (room.status !== "VOTING") return;
+
+  const privateState = privateSnap.data() as PrivateRoundState;
+  const votes: VoteDoc[] = [];
+  votesSnap.forEach((d) => {
+    const v = d.data() as VoteDoc;
+    if (v.voteRound === room.voteRound) {
+      votes.push(v);
+    }
+  });
+
+  const transition = resolvePostVoteState({
+    matchId: room.matchId,
+    roundNumber: room.roundNumber,
+    players: room.players,
+    settings: room.settings,
+    privateState,
+    votes,
+  });
+
+  const batch = writeBatch(db);
+  votesSnap.forEach((d) => batch.delete(d.ref));
+  receiptsSnap.forEach((d) => batch.delete(d.ref));
+
+  batch.update(roomRef, {
+    status: transition.nextStatus,
+    roundNumber: transition.nextRoundNumber,
+    players: transition.updatedPlayers,
+    turnOrder: transition.nextTurnOrder,
+    currentTurnIdx: 0,
+    pendingLastGuess: transition.pendingLastGuess,
+    lastRoundBanner: transition.lastRoundBanner,
+    revealedData: transition.revealedData,
+    updatedAt: Date.now(),
+  });
+
+  await batch.commit();
+}
+
+export async function submitLastGuess(params: {
+  roomCode: string;
+  matchId: string;
+  userId: string;
+  guess: string;
+}): Promise<void> {
+  const db = requireDb();
+  const { roomCode, matchId, userId, guess } = params;
+  const trimmed = guess.trim();
+  if (!trimmed) {
+    throw new Error("Escreve um palpite antes de enviar.");
+  }
+
+  const payload: LastGuessDoc = {
+    matchId,
+    userId,
+    guess: trimmed,
+    submittedAt: Date.now(),
+  };
+
+  await setDoc(doc(db, "rooms", roomCode, "guesses", matchId), payload);
+}
+
+export async function resolveSubmittedLastGuess(params: {
+  roomCode: string;
+  guess: string;
+  forfeited?: boolean;
+}): Promise<void> {
+  const db = requireDb();
+  const { roomCode, guess, forfeited = false } = params;
+
+  const roomRef = doc(db, "rooms", roomCode);
+  const privateRef = doc(db, "rooms", roomCode, "private", "roundState");
+
+  const [roomSnap, privateSnap] = await Promise.all([
+    getDoc(roomRef),
+    getDoc(privateRef),
+  ]);
+
+  if (!roomSnap.exists() || !privateSnap.exists()) return;
+  const room = roomSnap.data() as RoomDoc;
+  if (room.status !== "IMPOSTOR_LAST_GUESS" || !room.pendingLastGuess) return;
+
+  const privateState = privateSnap.data() as PrivateRoundState;
+  const transition = resolveLastGuess({
+    matchId: room.matchId,
+    roundNumber: room.roundNumber,
+    players: room.players,
+    privateState,
+    eliminatedImpostorId: room.pendingLastGuess.userId,
+    guess,
+    forfeited,
+  });
+
+  await updateDoc(roomRef, {
+    status: transition.nextStatus,
+    roundNumber: transition.nextRoundNumber,
+    players: transition.updatedPlayers,
+    turnOrder: transition.nextTurnOrder,
+    currentTurnIdx: 0,
+    pendingLastGuess: transition.pendingLastGuess,
+    lastRoundBanner: transition.lastRoundBanner,
+    revealedData: transition.revealedData,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function endMatchEarly(roomCode: string): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", roomCode);
+  const privateRef = doc(db, "rooms", roomCode, "private", "roundState");
+
+  const [roomSnap, privateSnap] = await Promise.all([
+    getDoc(roomRef),
+    getDoc(privateRef),
+  ]);
+  if (!roomSnap.exists()) return;
+
+  const room = roomSnap.data() as RoomDoc;
+  if (!privateSnap.exists()) {
+    await resetToLobby(roomCode, room.players);
+    return;
+  }
+
+  const privateState = privateSnap.data() as PrivateRoundState;
+  await updateDoc(roomRef, {
+    status: "GAME_OVER",
+    pendingLastGuess: null,
+    lastRoundBanner: null,
+    revealedData: {
+      matchId: room.matchId,
+      winner: "DRAW",
+      reason: "ENDED_BY_LEADER",
+      civilWord: privateState.civilWord,
+      impostorWord: privateState.impostorWord,
+      chaosEvent: privateState.chaosEvent,
+      lastGuessWord: null,
+      lastGuessCorrect: null,
+      lastGuessByUserId: null,
+      players: buildRevealedPlayers(room.players, privateState, null),
+    },
+    updatedAt: Date.now(),
+  });
+}
+
+export async function resetToLobby(
+  roomCode: string,
+  players: RoomPlayer[]
+): Promise<void> {
+  const db = requireDb();
+  await updateDoc(doc(db, "rooms", roomCode), {
+    status: "LOBBY",
+    roundNumber: 1,
+    voteRound: 0,
+    turnOrder: [],
+    currentTurnIdx: 0,
+    pendingLastGuess: null,
+    lastRoundBanner: null,
+    revealedData: null,
+    players: players.map((p) => ({
+      ...p,
+      isAlive: true,
+      hasVoted: false,
+    })),
+    updatedAt: Date.now(),
+  });
+}

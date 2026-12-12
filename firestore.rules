@@ -1,0 +1,656 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Jogo do Impostor (Firebase Spark Tier)
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Fields:
+//   - id: string (required, immutable, == userId)
+//   - username: string (required, 2..32 chars)
+//   - email: string (required, <= 254 chars)
+//   - avatarUrl: string | null (required, <= 2048 chars if string)
+//   - customDecks: list (required, <= 50 items)
+//   - stats: map (required, keys: matchesPlayed, civilWins, impostorWins,
+//                 impostorGuessesCorrect, timesVotedOutAsCivil; non-negative ints)
+//   - recordedMatchIds: list (required, <= 500 items)
+//
+// Collection: usernames
+// Document ID: {usernameLower} (2..32 chars)
+// Fields:
+//   - uid: string (required, immutable, == request.auth.uid)
+//
+// Collection: rooms
+// Document ID: {roomCode} (3..16 chars)
+// Fields:
+//   - roomCode: string (required, immutable, == roomCode)
+//   - leaderId: string (required, immutable, == creator uid)
+//   - status: string (required, enum: LOBBY | ROLE_ASSIGNMENT | CLUE_ROUND |
+//                                      VOTING | IMPOSTOR_LAST_GUESS | GAME_OVER)
+//   - matchId: string (required, <= 128 chars)
+//   - roundNumber: int (required, 0..1000)
+//   - voteRound: int (required, 0..1000)
+//   - settings: map (required, RoomSettings keys)
+//   - players: list (required, <= 30 items, matches playerIds size)
+//   - playerIds: list (required, <= 30 items)
+//   - turnOrder: list (required, <= 30 items)
+//   - currentTurnIdx: int (required, 0..30)
+//   - pendingLastGuess: map | null (required, { userId, username } when map)
+//   - lastRoundBanner: map | null (required, LastRoundBanner keys when map)
+//   - revealedData: map | null (required, MUST be null unless status == 'GAME_OVER')
+//   - createdAt: int | timestamp (required, immutable)
+//   - updatedAt: int | timestamp (required)
+//
+// Subcollection: rooms/{roomCode}/secrets
+// Document ID: {userId}
+// Fields:
+//   - matchId: string (required, <= 128 chars)
+//   - role: string (required, LEADER_MOD | CIVIL | IMPOSTOR)
+//   - word: string | null (required, <= 128 chars if string)
+//   - showRoleWarning: bool (required)
+//   - message: string | null (required, <= 500 chars if string)
+//
+// Subcollection: rooms/{roomCode}/private
+// Document ID: {docId} (e.g. roundState)
+// Fields:
+//   - matchId: string (required, <= 128 chars)
+//   - civilWord: string (required, <= 128 chars)
+//   - impostorWord: string | null (required, <= 128 chars if string)
+//   - rolesByUserId: map (required, <= 30 entries)
+//   - chaosEvent: string (required, NONE | ALL_IMPOSTORS | ZERO_IMPOSTORS)
+//   - usedPairKeys: list (required, <= 500 items)
+//
+// Subcollection: rooms/{roomCode}/votes
+// Document ID: {voterId}
+// Fields:
+//   - voterId: string (required, immutable, == request.auth.uid)
+//   - targetId: string (required, 1..128 chars, != request.auth.uid)
+//   - voteRound: int (required, == room.voteRound)
+//   - votedAt: int | timestamp (required)
+//
+// Subcollection: rooms/{roomCode}/voteReceipts
+// Document ID: {voterId}
+// Fields:
+//   - voterId: string (required, immutable, == request.auth.uid)
+//   - voteRound: int (required, == room.voteRound)
+//   - votedAt: int | timestamp (required)
+//
+// Subcollection: rooms/{roomCode}/guesses
+// Document ID: {matchId}
+// Fields:
+//   - matchId: string (required, immutable, == matchId)
+//   - userId: string (required, immutable, == request.auth.uid)
+//   - guess: string (required, 1..100 chars)
+//   - submittedAt: int | timestamp (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isValidTimestampOrMillis(val) {
+      return (val is int && val >= 0) || val is timestamp;
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function roomPath(roomCode) {
+      return /databases/$(database)/documents/rooms/$(roomCode);
+    }
+
+    function roomExists(roomCode) {
+      return exists(roomPath(roomCode));
+    }
+
+    function getRoom(roomCode) {
+      return get(roomPath(roomCode));
+    }
+
+    function isRoomLeader(roomCode) {
+      return isAuthenticated() &&
+        roomExists(roomCode) &&
+        getRoom(roomCode).data.leaderId == request.auth.uid;
+    }
+
+    function isRoomPlayer(roomCode) {
+      return isAuthenticated() &&
+        roomExists(roomCode) &&
+        request.auth.uid in getRoom(roomCode).data.playerIds;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserStats(stats) {
+      return stats is map &&
+        stats.keys().hasAll([
+          'matchesPlayed',
+          'civilWins',
+          'impostorWins',
+          'impostorGuessesCorrect',
+          'timesVotedOutAsCivil'
+        ]) &&
+        stats.keys().hasOnly([
+          'matchesPlayed',
+          'civilWins',
+          'impostorWins',
+          'impostorGuessesCorrect',
+          'timesVotedOutAsCivil'
+        ]) &&
+        stats.matchesPlayed is int && stats.matchesPlayed >= 0 &&
+        stats.civilWins is int && stats.civilWins >= 0 &&
+        stats.impostorWins is int && stats.impostorWins >= 0 &&
+        stats.impostorGuessesCorrect is int && stats.impostorGuessesCorrect >= 0 &&
+        stats.timesVotedOutAsCivil is int && stats.timesVotedOutAsCivil >= 0;
+    }
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+          'id',
+          'username',
+          'email',
+          'avatarUrl',
+          'customDecks',
+          'stats',
+          'recordedMatchIds'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'username',
+          'email',
+          'avatarUrl',
+          'customDecks',
+          'stats',
+          'recordedMatchIds'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == userId &&
+        isValidString(data.username, 2, 32) &&
+        isValidString(data.email, 0, 254) &&
+        isValidNullableString(data.avatarUrl, 2048) &&
+        isValidList(data.customDecks, 50) &&
+        isValidUserStats(data.stats) &&
+        isValidList(data.recordedMatchIds, 500);
+    }
+
+    function isValidUsernameMapping(data, usernameLower) {
+      return isValidString(usernameLower, 2, 32) &&
+        hasOnlyAllowedFields(['uid']) &&
+        hasRequiredFields(['uid']) &&
+        isValidString(data.uid, 1, 128) &&
+        data.uid == request.auth.uid &&
+        uidUnchanged();
+    }
+
+    function isValidRoomSettings(settings) {
+      return settings is map &&
+        settings.keys().hasAll([
+          'source',
+          'selectedCategory',
+          'selectedDeckId',
+          'leaderIsPlaying',
+          'impostorCount',
+          'impostorReceivesWord',
+          'allowLastGuess',
+          'chaosMode'
+        ]) &&
+        settings.keys().hasOnly([
+          'source',
+          'selectedCategory',
+          'selectedDeckId',
+          'leaderIsPlaying',
+          'impostorCount',
+          'impostorReceivesWord',
+          'allowLastGuess',
+          'chaosMode'
+        ]) &&
+        settings.source in ['PRESET', 'CUSTOM', 'USER_DECK'] &&
+        isValidNullableString(settings.selectedCategory, 64) &&
+        isValidNullableString(settings.selectedDeckId, 128) &&
+        settings.leaderIsPlaying is bool &&
+        settings.impostorCount is int &&
+        settings.impostorCount >= 1 &&
+        settings.impostorCount <= 10 &&
+        settings.impostorReceivesWord is bool &&
+        settings.allowLastGuess is bool &&
+        settings.chaosMode is bool;
+    }
+
+    function isValidPendingLastGuess(pending) {
+      return pending == null || (
+        pending is map &&
+        pending.keys().hasAll(['userId', 'username']) &&
+        pending.keys().hasOnly(['userId', 'username']) &&
+        isValidString(pending.userId, 1, 128) &&
+        isValidString(pending.username, 1, 32)
+      );
+    }
+
+    function isValidLastRoundBanner(banner) {
+      return banner == null || (
+        banner is map &&
+        banner.keys().hasAll([
+          'type',
+          'eliminatedUserId',
+          'eliminatedUsername',
+          'eliminatedRole',
+          'message'
+        ]) &&
+        banner.keys().hasOnly([
+          'type',
+          'eliminatedUserId',
+          'eliminatedUsername',
+          'eliminatedRole',
+          'message'
+        ]) &&
+        banner.type in ['ELIMINATED', 'TIE_OR_SKIP', 'IMPOSTOR_ELIMINATED_CONTINUE'] &&
+        isValidNullableString(banner.eliminatedUserId, 128) &&
+        isValidNullableString(banner.eliminatedUsername, 32) &&
+        (banner.eliminatedRole == null || banner.eliminatedRole in ['CIVIL', 'IMPOSTOR']) &&
+        isValidString(banner.message, 0, 500)
+      );
+    }
+
+    function isValidRevealedData(revealed, status) {
+      return (status != 'GAME_OVER' && revealed == null) ||
+        (status == 'GAME_OVER' && (
+          revealed == null || (
+            revealed is map &&
+            revealed.keys().hasAll([
+              'matchId',
+              'winner',
+              'reason',
+              'civilWord',
+              'impostorWord',
+              'chaosEvent',
+              'lastGuessWord',
+              'lastGuessCorrect',
+              'lastGuessByUserId',
+              'players'
+            ]) &&
+            revealed.keys().hasOnly([
+              'matchId',
+              'winner',
+              'reason',
+              'civilWord',
+              'impostorWord',
+              'chaosEvent',
+              'lastGuessWord',
+              'lastGuessCorrect',
+              'lastGuessByUserId',
+              'players'
+            ]) &&
+            isValidString(revealed.matchId, 0, 128) &&
+            revealed.winner in ['CIVILS', 'IMPOSTORS', 'DRAW'] &&
+            revealed.reason in [
+              'ALL_IMPOSTORS_ELIMINATED',
+              'IMPOSTORS_OUTNUMBER_CIVILS',
+              'IMPOSTOR_GUESSED_WORD',
+              'IMPOSTOR_FAILED_GUESS',
+              'CHAOS_ALL_IMPOSTORS',
+              'CHAOS_ZERO_IMPOSTORS',
+              'ENDED_BY_LEADER'
+            ] &&
+            isValidString(revealed.civilWord, 0, 128) &&
+            isValidNullableString(revealed.impostorWord, 128) &&
+            revealed.chaosEvent in ['NONE', 'ALL_IMPOSTORS', 'ZERO_IMPOSTORS'] &&
+            isValidNullableString(revealed.lastGuessWord, 100) &&
+            (revealed.lastGuessCorrect == null || revealed.lastGuessCorrect is bool) &&
+            isValidNullableString(revealed.lastGuessByUserId, 128) &&
+            isValidList(revealed.players, 30)
+          )
+        ));
+    }
+
+    function isValidRoom(data, roomCode) {
+      return isValidString(roomCode, 3, 16) &&
+        hasOnlyAllowedFields([
+          'roomCode',
+          'leaderId',
+          'status',
+          'matchId',
+          'roundNumber',
+          'voteRound',
+          'settings',
+          'players',
+          'playerIds',
+          'turnOrder',
+          'currentTurnIdx',
+          'pendingLastGuess',
+          'lastRoundBanner',
+          'revealedData',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'roomCode',
+          'leaderId',
+          'status',
+          'matchId',
+          'roundNumber',
+          'voteRound',
+          'settings',
+          'players',
+          'playerIds',
+          'turnOrder',
+          'currentTurnIdx',
+          'pendingLastGuess',
+          'lastRoundBanner',
+          'revealedData',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomCode == roomCode &&
+        isValidString(data.leaderId, 1, 128) &&
+        data.status in [
+          'LOBBY',
+          'ROLE_ASSIGNMENT',
+          'CLUE_ROUND',
+          'VOTING',
+          'IMPOSTOR_LAST_GUESS',
+          'GAME_OVER'
+        ] &&
+        isValidString(data.matchId, 0, 128) &&
+        data.roundNumber is int && data.roundNumber >= 0 && data.roundNumber <= 1000 &&
+        data.voteRound is int && data.voteRound >= 0 && data.voteRound <= 1000 &&
+        isValidRoomSettings(data.settings) &&
+        isValidList(data.players, 30) &&
+        isValidList(data.playerIds, 30) &&
+        data.players.size() == data.playerIds.size() &&
+        isValidList(data.turnOrder, 30) &&
+        data.currentTurnIdx is int && data.currentTurnIdx >= 0 && data.currentTurnIdx <= 30 &&
+        isValidPendingLastGuess(data.pendingLastGuess) &&
+        isValidLastRoundBanner(data.lastRoundBanner) &&
+        isValidRevealedData(data.revealedData, data.status) &&
+        isValidTimestampOrMillis(data.createdAt) &&
+        isValidTimestampOrMillis(data.updatedAt);
+    }
+
+    function isJoiningLobby(uid) {
+      return !(uid in resource.data.playerIds) &&
+        uid in request.resource.data.playerIds &&
+        request.resource.data.playerIds.size() == resource.data.playerIds.size() + 1 &&
+        request.resource.data.players.size() == resource.data.players.size() + 1 &&
+        request.resource.data.playerIds.hasAll(resource.data.playerIds);
+    }
+
+    function isLeavingLobby(uid) {
+      return uid in resource.data.playerIds &&
+        !(uid in request.resource.data.playerIds) &&
+        uid != resource.data.leaderId &&
+        request.resource.data.playerIds.size() == resource.data.playerIds.size() - 1 &&
+        request.resource.data.players.size() == resource.data.players.size() - 1 &&
+        resource.data.playerIds.hasAll(request.resource.data.playerIds);
+    }
+
+    function isValidPlayerSecret(data) {
+      return hasOnlyAllowedFields([
+          'matchId',
+          'role',
+          'word',
+          'showRoleWarning',
+          'message'
+        ]) &&
+        hasRequiredFields([
+          'matchId',
+          'role',
+          'word',
+          'showRoleWarning',
+          'message'
+        ]) &&
+        isValidString(data.matchId, 0, 128) &&
+        data.role in ['LEADER_MOD', 'CIVIL', 'IMPOSTOR'] &&
+        isValidNullableString(data.word, 128) &&
+        data.showRoleWarning is bool &&
+        isValidNullableString(data.message, 500);
+    }
+
+    function isValidPrivateRoundState(data) {
+      return hasOnlyAllowedFields([
+          'matchId',
+          'civilWord',
+          'impostorWord',
+          'rolesByUserId',
+          'chaosEvent',
+          'usedPairKeys'
+        ]) &&
+        hasRequiredFields([
+          'matchId',
+          'civilWord',
+          'impostorWord',
+          'rolesByUserId',
+          'chaosEvent',
+          'usedPairKeys'
+        ]) &&
+        isValidString(data.matchId, 0, 128) &&
+        isValidString(data.civilWord, 0, 128) &&
+        isValidNullableString(data.impostorWord, 128) &&
+        data.rolesByUserId is map &&
+        data.rolesByUserId.size() <= 30 &&
+        data.chaosEvent in ['NONE', 'ALL_IMPOSTORS', 'ZERO_IMPOSTORS'] &&
+        isValidList(data.usedPairKeys, 500);
+    }
+
+    function isValidVote(data, roomCode) {
+      return roomExists(roomCode) &&
+        getRoom(roomCode).data.status == 'VOTING' &&
+        request.auth.uid in getRoom(roomCode).data.playerIds &&
+        hasOnlyAllowedFields(['voterId', 'targetId', 'voteRound', 'votedAt']) &&
+        hasRequiredFields(['voterId', 'targetId', 'voteRound', 'votedAt']) &&
+        isValidString(data.voterId, 1, 128) &&
+        data.voterId == request.auth.uid &&
+        isValidString(data.targetId, 1, 128) &&
+        data.targetId != request.auth.uid &&
+        data.voteRound is int &&
+        data.voteRound == getRoom(roomCode).data.voteRound &&
+        isValidTimestampOrMillis(data.votedAt);
+    }
+
+    function isValidVoteReceipt(data, roomCode) {
+      return roomExists(roomCode) &&
+        getRoom(roomCode).data.status == 'VOTING' &&
+        request.auth.uid in getRoom(roomCode).data.playerIds &&
+        hasOnlyAllowedFields(['voterId', 'voteRound', 'votedAt']) &&
+        hasRequiredFields(['voterId', 'voteRound', 'votedAt']) &&
+        isValidString(data.voterId, 1, 128) &&
+        data.voterId == request.auth.uid &&
+        data.voteRound is int &&
+        data.voteRound == getRoom(roomCode).data.voteRound &&
+        isValidTimestampOrMillis(data.votedAt);
+    }
+
+    function isValidLastGuess(data, roomCode, matchId) {
+      return roomExists(roomCode) &&
+        getRoom(roomCode).data.status == 'IMPOSTOR_LAST_GUESS' &&
+        getRoom(roomCode).data.pendingLastGuess != null &&
+        getRoom(roomCode).data.pendingLastGuess.userId == request.auth.uid &&
+        hasOnlyAllowedFields(['matchId', 'userId', 'guess', 'submittedAt']) &&
+        hasRequiredFields(['matchId', 'userId', 'guess', 'submittedAt']) &&
+        isValidString(data.userId, 1, 128) &&
+        data.userId == request.auth.uid &&
+        isValidString(data.matchId, 1, 128) &&
+        data.matchId == matchId &&
+        isValidString(data.guess, 1, 100) &&
+        isValidTimestampOrMillis(data.submittedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User profiles (contains email PII — strict owner-only read/write)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if false;
+    }
+
+    // 2. Username uniqueness index (no PII — maps lowercase username to uid)
+    match /usernames/{usernameLower} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidUsernameMapping(request.resource.data, usernameLower);
+      allow update: if false;
+      allow delete: if isDocOwner();
+    }
+
+    // 3. Public room state (never exposes secret words/roles before GAME_OVER)
+    match /rooms/{roomCode} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidRoom(request.resource.data, roomCode) &&
+        request.resource.data.roomCode == roomCode &&
+        request.resource.data.leaderId == request.auth.uid &&
+        request.resource.data.status == 'LOBBY' &&
+        request.auth.uid in request.resource.data.playerIds &&
+        request.resource.data.revealedData == null;
+
+      allow update: if isAuthenticated() &&
+        isValidRoom(request.resource.data, roomCode) &&
+        areImmutableFieldsUnchanged(['roomCode', 'leaderId', 'createdAt']) &&
+        (request.resource.data.status == 'GAME_OVER' || request.resource.data.revealedData == null) &&
+        (
+          // Case A: Room leader updates room state
+          resource.data.leaderId == request.auth.uid ||
+
+          // Case B: Player joins or leaves in LOBBY
+          (
+            resource.data.status == 'LOBBY' &&
+            request.resource.data.status == 'LOBBY' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'players',
+              'playerIds',
+              'updatedAt'
+            ]) &&
+            (isJoiningLobby(request.auth.uid) || isLeavingLobby(request.auth.uid))
+          ) ||
+
+          // Case C: Active speaker advances turn in CLUE_ROUND
+          (
+            resource.data.status == 'CLUE_ROUND' &&
+            request.auth.uid in resource.data.playerIds &&
+            resource.data.turnOrder.size() > resource.data.currentTurnIdx &&
+            resource.data.turnOrder[resource.data.currentTurnIdx] == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'currentTurnIdx',
+              'updatedAt'
+            ]) &&
+            request.resource.data.currentTurnIdx == resource.data.currentTurnIdx + 1
+          )
+        );
+
+      allow delete: if isAuthenticated() && resource.data.leaderId == request.auth.uid;
+
+      // 4. Strictly private per-player secret (role & secret word)
+      match /secrets/{userId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isRoomLeader(roomCode) &&
+          isValidPlayerSecret(request.resource.data);
+        allow delete: if isRoomLeader(roomCode);
+      }
+
+      // 5. Leader-only round state (secret words & role assignments)
+      match /private/{docId} {
+        allow read: if isRoomLeader(roomCode);
+        allow create, update: if isRoomLeader(roomCode) &&
+          isValidPrivateRoundState(request.resource.data);
+        allow delete: if isRoomLeader(roomCode);
+      }
+
+      // 6. Private ballots (readable only by the voter or the room leader)
+      match /votes/{voterId} {
+        allow read: if isAuthenticated() &&
+          (request.auth.uid == voterId || isRoomLeader(roomCode));
+        allow create: if isOwner(voterId) &&
+          isValidVote(request.resource.data, roomCode);
+        allow update: if isOwner(voterId) &&
+          isValidVote(request.resource.data, roomCode) &&
+          areImmutableFieldsUnchanged(['voterId']);
+        allow delete: if isRoomLeader(roomCode);
+      }
+
+      // 7. Public participation receipts (without targetId)
+      match /voteReceipts/{voterId} {
+        allow read: if isRoomPlayer(roomCode);
+        allow create: if isOwner(voterId) &&
+          isValidVoteReceipt(request.resource.data, roomCode);
+        allow update: if isOwner(voterId) &&
+          isValidVoteReceipt(request.resource.data, roomCode) &&
+          areImmutableFieldsUnchanged(['voterId']);
+        allow delete: if isRoomLeader(roomCode);
+      }
+
+      // 8. Eliminated impostor's last guess
+      match /guesses/{matchId} {
+        allow read: if isAuthenticated() &&
+          (isRoomLeader(roomCode) || resource.data.userId == request.auth.uid);
+        allow create: if isAuthenticated() &&
+          isValidLastGuess(request.resource.data, roomCode, matchId);
+        allow update: if isAuthenticated() &&
+          isValidLastGuess(request.resource.data, roomCode, matchId) &&
+          areImmutableFieldsUnchanged(['matchId', 'userId']);
+        allow delete: if isRoomLeader(roomCode);
+      }
+    }
+
+    // Default deny fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

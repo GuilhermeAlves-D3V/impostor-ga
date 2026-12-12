@@ -1,0 +1,323 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { collection, doc, onSnapshot } from "firebase/firestore";
+import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
+import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
+import { ClueRoundView } from "@/components/room/ClueRoundView";
+import { GameOverView } from "@/components/room/GameOverView";
+import { LastGuessView } from "@/components/room/LastGuessView";
+import { LobbyView } from "@/components/room/LobbyView";
+import { RoleAssignmentView } from "@/components/room/RoleAssignmentView";
+import { VotingView } from "@/components/room/VotingView";
+import { Button } from "@/components/ui/Button";
+import { Card, CardTitle } from "@/components/ui/Card";
+import { useAuth } from "@/context/AuthContext";
+import { getFirebaseDb } from "@/lib/firebase";
+import {
+  finalizeVoting,
+  joinRoom,
+  resolveSubmittedLastGuess,
+} from "@/lib/room-service";
+import type {
+  LastGuessDoc,
+  PlayerSecret,
+  RoomDoc,
+  VoteDoc,
+  VoteReceiptDoc,
+} from "@/types/game";
+
+export default function RoomPage() {
+  const params = useParams<{ code: string }>();
+  const router = useRouter();
+  const roomCode = (params?.code ?? "").toUpperCase();
+
+  const { configured, loading: authLoading, firebaseUser, profile } = useAuth();
+
+  const [room, setRoom] = useState<RoomDoc | null>(null);
+  const [roomMissing, setRoomMissing] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [secret, setSecret] = useState<PlayerSecret | null>(null);
+  const [receipts, setReceipts] = useState<VoteReceiptDoc[]>([]);
+  const [myVoteTargetId, setMyVoteTargetId] = useState<string | null>(null);
+
+  const autoJoinAttemptedRef = useRef<string | null>(null);
+  const voteFinalizeLockRef = useRef<string | null>(null);
+  const guessResolveLockRef = useRef<string | null>(null);
+
+  const userId = firebaseUser?.uid ?? null;
+  const username = profile?.username ?? "Jogador";
+
+  // Subscribe to public room document
+  useEffect(() => {
+    if (!configured || !userId || !roomCode) return;
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const unsub = onSnapshot(
+      doc(db, "rooms", roomCode),
+      (snap) => {
+        if (!snap.exists()) {
+          setRoom(null);
+          setRoomMissing(true);
+          return;
+        }
+        setRoomMissing(false);
+        setRoom(snap.data() as RoomDoc);
+      },
+      (err) => {
+        setRoomError(err.message);
+      }
+    );
+
+    return () => unsub();
+  }, [configured, roomCode, userId]);
+
+  // Auto-join if user opened a shared link directly and isn't in the room yet
+  useEffect(() => {
+    if (!room || !userId || !profile) return;
+    if (room.playerIds.includes(userId)) return;
+
+    const attemptKey = `${room.roomCode}:${userId}`;
+    if (autoJoinAttemptedRef.current === attemptKey) return;
+    autoJoinAttemptedRef.current = attemptKey;
+
+    joinRoom(room.roomCode, userId, username).catch((err) => {
+      setRoomError(
+        err instanceof Error ? err.message : "Não foi possível entrar na sala."
+      );
+    });
+  }, [profile, room, userId, username]);
+
+  // Subscribe to player's own private secret
+  useEffect(() => {
+    if (!configured || !userId || !roomCode) return;
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const unsub = onSnapshot(
+      doc(db, "rooms", roomCode, "secrets", userId),
+      (snap) => {
+        setSecret(snap.exists() ? (snap.data() as PlayerSecret) : null);
+      },
+      () => {
+        setSecret(null);
+      }
+    );
+
+    return () => unsub();
+  }, [configured, roomCode, userId]);
+
+  // Subscribe to voteReceipts & own vote while in VOTING
+  useEffect(() => {
+    if (!configured || !userId || !roomCode || !room) return;
+    if (room.status !== "VOTING" || !room.playerIds.includes(userId)) {
+      setReceipts([]);
+      setMyVoteTargetId(null);
+      return;
+    }
+
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const unsubReceipts = onSnapshot(
+      collection(db, "rooms", roomCode, "voteReceipts"),
+      (snap) => {
+        const list: VoteReceiptDoc[] = [];
+        snap.forEach((d) => list.push(d.data() as VoteReceiptDoc));
+        setReceipts(list);
+      }
+    );
+
+    const unsubMyVote = onSnapshot(
+      doc(db, "rooms", roomCode, "votes", userId),
+      (snap) => {
+        if (!snap.exists()) {
+          setMyVoteTargetId(null);
+          return;
+        }
+        const vote = snap.data() as VoteDoc;
+        setMyVoteTargetId(
+          vote.voteRound === room.voteRound ? vote.targetId : null
+        );
+      }
+    );
+
+    return () => {
+      unsubReceipts();
+      unsubMyVote();
+    };
+  }, [configured, room, roomCode, userId]);
+
+  // Leader auto-tally when all alive players have voted
+  useEffect(() => {
+    if (!room || !userId || room.leaderId !== userId) return;
+    if (room.status !== "VOTING") return;
+
+    const aliveIds = room.players.filter((p) => p.isAlive).map((p) => p.userId);
+    if (aliveIds.length === 0) return;
+
+    const activeVoters = new Set(
+      receipts
+        .filter((r) => r.voteRound === room.voteRound)
+        .map((r) => r.voterId)
+    );
+    const allVoted = aliveIds.every((id) => activeVoters.has(id));
+    if (!allVoted) return;
+
+    const lockKey = `${room.matchId}:${room.voteRound}`;
+    if (voteFinalizeLockRef.current === lockKey) return;
+    voteFinalizeLockRef.current = lockKey;
+
+    finalizeVoting(room.roomCode).catch(() => {
+      voteFinalizeLockRef.current = null;
+    });
+  }, [receipts, room, userId]);
+
+  // Leader listens for Last Guess submission and resolves automatically
+  useEffect(() => {
+    if (!configured || !room || !userId) return;
+    if (room.leaderId !== userId || room.status !== "IMPOSTOR_LAST_GUESS") {
+      return;
+    }
+
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    const unsub = onSnapshot(
+      doc(db, "rooms", room.roomCode, "guesses", room.matchId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as LastGuessDoc;
+        if (!data.guess) return;
+
+        const lockKey = `${room.matchId}:${data.submittedAt}`;
+        if (guessResolveLockRef.current === lockKey) return;
+        guessResolveLockRef.current = lockKey;
+
+        resolveSubmittedLastGuess({
+          roomCode: room.roomCode,
+          guess: data.guess,
+        }).catch(() => {
+          guessResolveLockRef.current = null;
+        });
+      }
+    );
+
+    return () => unsub();
+  }, [configured, room, userId]);
+
+  if (!configured) {
+    return <FirebaseSetupNotice />;
+  }
+
+  if (authLoading) {
+    return (
+      <div className="flex-1 flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return (
+      <AuthGate
+        subtitle={`Inicia sessão para entrar na sala ${roomCode}.`}
+      />
+    );
+  }
+
+  if (roomMissing) {
+    return (
+      <Card>
+        <div className="flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-[var(--ga-danger)] shrink-0 mt-0.5" />
+          <div>
+            <CardTitle subtitle={`A sala "${roomCode}" não existe ou foi fechada pelo Party Leader.`}>
+              Sala não encontrada
+            </CardTitle>
+            <Link href="/">
+              <Button variant="secondary" size="sm">
+                <ArrowLeft className="w-4 h-4" />
+                Voltar ao Início
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (roomError) {
+    return (
+      <Card>
+        <div className="flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-[var(--ga-danger)] shrink-0 mt-0.5" />
+          <div>
+            <CardTitle>Não foi possível entrar</CardTitle>
+            <p className="text-sm text-[var(--ga-text-muted)] mb-4">
+              {roomError}
+            </p>
+            <Link href="/">
+              <Button variant="secondary" size="sm">
+                <ArrowLeft className="w-4 h-4" />
+                Voltar ao Início
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (!room || !room.playerIds.includes(firebaseUser.uid)) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-[var(--ga-text-muted)]">
+        <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
+        A sincronizar sala {roomCode}...
+      </div>
+    );
+  }
+
+  switch (room.status) {
+    case "LOBBY":
+      return (
+        <LobbyView
+          room={room}
+          currentUserId={firebaseUser.uid}
+          userDecks={profile?.customDecks ?? []}
+          onLeftRoom={() => router.push("/")}
+        />
+      );
+    case "ROLE_ASSIGNMENT":
+      return (
+        <RoleAssignmentView room={room} currentUserId={firebaseUser.uid} />
+      );
+    case "CLUE_ROUND":
+      return (
+        <ClueRoundView
+          room={room}
+          secret={secret}
+          currentUserId={firebaseUser.uid}
+        />
+      );
+    case "VOTING":
+      return (
+        <VotingView
+          room={room}
+          currentUserId={firebaseUser.uid}
+          receipts={receipts}
+          myVoteTargetId={myVoteTargetId}
+        />
+      );
+    case "IMPOSTOR_LAST_GUESS":
+      return <LastGuessView room={room} currentUserId={firebaseUser.uid} />;
+    case "GAME_OVER":
+      return <GameOverView room={room} currentUserId={firebaseUser.uid} />;
+    default:
+      return null;
+  }
+}

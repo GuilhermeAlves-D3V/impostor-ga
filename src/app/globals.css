@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+:root {
+  --ga-blue-950: #03195b;
+  --ga-blue-800: #0b2cb1;
+  --ga-blue-600: #1951fc;
+  --ga-blue-400: #3781fc;
+  --ga-blue-100: #cbe9fd;
+
+  --ga-radius: 6px;
+  --ga-radius-lg: 10px;
+  --ga-transition: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --ga-bg: #09090b;
+  --ga-surface: #111113;
+  --ga-surface-alt: #18181b;
+  --ga-border: #27272a;
+  --ga-text: #ffffff;
+  --ga-text-muted: #a1a1aa;
+  --ga-accent: var(--ga-blue-400);
+  --ga-accent-hover: var(--ga-blue-600);
+  --ga-accent-soft: var(--ga-blue-950);
+  --ga-accent-soft-text: var(--ga-blue-100);
+  --ga-accent-text: #ffffff;
+  --ga-danger: #ef4444;
+  --ga-success: #22c55e;
+  --ga-warning: #f59e0b;
+}
+
+[data-theme="light"] {
+  --ga-bg: #ffffff;
+  --ga-surface: #ffffff;
+  --ga-surface-alt: #f4f4f5;
+  --ga-border: #e4e4e7;
+  --ga-text: #09090b;
+  --ga-text-muted: #52525b;
+  --ga-accent: var(--ga-blue-600);
+  --ga-accent-hover: var(--ga-blue-800);
+  --ga-accent-soft: var(--ga-blue-100);
+  --ga-accent-soft-text: var(--ga-blue-950);
+  --ga-accent-text: #ffffff;
+  --ga-danger: #dc2626;
+  --ga-success: #16a34a;
+  --ga-warning: #d97706;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  min-height: 100dvh;
+  background-color: var(--ga-bg);
+  color: var(--ga-text);
+  font-family: var(--ga-font-sans), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
+  transition:
+    background-color var(--ga-transition),
+    color var(--ga-transition);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--ga-font-display), system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.font-display {
+  font-family: var(--ga-font-display), system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-ga {
+  font-family: var(--ga-font-mono), ui-monospace, monospace;
+}
+
+/* Privacy Shield for Hold-to-Reveal on mobile touchscreens */
+.hold-reveal-surface {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}

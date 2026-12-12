@@ -1,0 +1,233 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
+import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
+import { Button } from "@/components/ui/Button";
+import { Card, CardTitle } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { useAuth } from "@/context/AuthContext";
+import { saveCustomDecks } from "@/lib/user-service";
+import type { CustomDeck, WordPair } from "@/types/game";
+
+export default function DecksPage() {
+  const { configured, loading, firebaseUser, profile } = useAuth();
+
+  const [title, setTitle] = useState("");
+  const [civilWord, setCivilWord] = useState("");
+  const [impostorWord, setImpostorWord] = useState("");
+  const [draftPairs, setDraftPairs] = useState<WordPair[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!configured) return <FirebaseSetupNotice />;
+
+  if (loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
+      </div>
+    );
+  }
+
+  if (!firebaseUser || !profile) {
+    return <AuthGate subtitle="Inicia sessão para criar baralhos personalizados." />;
+  }
+
+  function handleAddPair() {
+    const civil = civilWord.trim();
+    const impostor = impostorWord.trim();
+    if (!civil || !impostor) {
+      setError("Preenche a palavra dos Civis e a palavra do Impostor.");
+      return;
+    }
+    setError(null);
+    setDraftPairs((prev) => [...prev, { civil, impostor }]);
+    setCivilWord("");
+    setImpostorWord("");
+  }
+
+  async function handleSaveDeck(e: FormEvent) {
+    e.preventDefault();
+    if (!firebaseUser || !profile) return;
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setError("Dá um título ao baralho.");
+      return;
+    }
+    if (draftPairs.length === 0) {
+      setError("Adiciona pelo menos 1 par de palavras ao baralho.");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const deckId =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `deck-${Date.now()}`;
+      const newDeck: CustomDeck = {
+        deckId,
+        title: cleanTitle,
+        pairs: draftPairs,
+      };
+      await saveCustomDecks(firebaseUser.uid, [
+        ...profile.customDecks,
+        newDeck,
+      ]);
+      setTitle("");
+      setDraftPairs([]);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Erro ao guardar baralho."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteDeck(deckId: string) {
+    if (!firebaseUser || !profile || busy) return;
+    setBusy(true);
+    try {
+      await saveCustomDecks(
+        firebaseUser.uid,
+        profile.customDecks.filter((d) => d.deckId !== deckId)
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <Link href="/">
+          <Button variant="ghost" size="sm">
+            <ArrowLeft className="w-4 h-4" />
+            Voltar
+          </Button>
+        </Link>
+        <h1 className="font-display text-lg font-bold">
+          Baralhos Personalizados
+        </h1>
+      </div>
+
+      <Card accent>
+        <CardTitle subtitle="Cria pares temáticos (ex: grupo de amigos, faculdade, trabalho) para usar nas tuas salas.">
+          Novo Baralho
+        </CardTitle>
+
+        <form onSubmit={handleSaveDeck} className="flex flex-col gap-3">
+          <Input
+            id="deck-title"
+            label="Nome do Baralho"
+            placeholder="Ex: Piadas do Grupo"
+            value={title}
+            onChange={(e) => {
+              setError(null);
+              setTitle(e.target.value);
+            }}
+          />
+
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              id="pair-civil"
+              label="Palavra Civil"
+              placeholder="Ex: Café"
+              value={civilWord}
+              onChange={(e) => setCivilWord(e.target.value)}
+            />
+            <Input
+              id="pair-impostor"
+              label="Palavra Impostor"
+              placeholder="Ex: Chá"
+              value={impostorWord}
+              onChange={(e) => setImpostorWord(e.target.value)}
+            />
+          </div>
+
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleAddPair}
+          >
+            <Plus className="w-4 h-4" />
+            Adicionar Par ({draftPairs.length})
+          </Button>
+
+          {draftPairs.length > 0 && (
+            <ul className="flex flex-col gap-1.5 max-h-44 overflow-y-auto">
+              {draftPairs.map((pair, idx) => (
+                <li
+                  key={`${pair.civil}-${pair.impostor}-${idx}`}
+                  className="flex items-center justify-between text-xs px-3 py-2 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border)]"
+                >
+                  <span>
+                    <strong>{pair.civil}</strong> vs {pair.impostor}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftPairs((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] cursor-pointer"
+                    aria-label="Remover par"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {error && (
+            <div className="text-xs text-[var(--ga-danger)]">{error}</div>
+          )}
+
+          <Button type="submit" fullWidth disabled={busy}>
+            Guardar Baralho na Conta
+          </Button>
+        </form>
+      </Card>
+
+      <Card>
+        <CardTitle>Os Teus Baralhos ({profile.customDecks.length})</CardTitle>
+        {profile.customDecks.length === 0 ? (
+          <p className="text-xs text-[var(--ga-text-muted)]">
+            Ainda não tens baralhos guardados.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {profile.customDecks.map((deck) => (
+              <li
+                key={deck.deckId}
+                className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border)]"
+              >
+                <div>
+                  <div className="text-sm font-semibold">{deck.title}</div>
+                  <div className="text-xs text-[var(--ga-text-muted)]">
+                    {deck.pairs.length} pares de palavras
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleDeleteDeck(deck.deckId)}
+                  className="p-2 text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] cursor-pointer"
+                  aria-label={`Apagar ${deck.title}`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
+}
