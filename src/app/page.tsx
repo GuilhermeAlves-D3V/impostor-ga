@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
+import { PwaInstallBanner } from "@/components/PwaManager";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -107,6 +108,7 @@ export default function HomePage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <PwaInstallBanner />
       <Link
         href="/stats"
         className="flex items-center justify-between gap-3 rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] hover:border-[var(--ga-accent)] px-3.5 py-2.5 transition-colors"

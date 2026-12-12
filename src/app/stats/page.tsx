@@ -5,18 +5,22 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Check,
+  Download,
   Flame,
   Loader2,
   LogIn,
   LogOut,
   Mail,
   Save,
+  Share,
   ShieldCheck,
+  Smartphone,
   UserPlus,
 } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
 import { GoogleIcon } from "@/components/GoogleIcon";
+import { usePwaInstall } from "@/components/PwaManager";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -38,6 +42,8 @@ export default function StatsPage() {
     registerWithEmail,
     signOut,
   } = useAuth();
+  const { canPromptInstall, isIos, isInstalled, promptInstall } =
+    usePwaInstall();
 
   const [usernameInput, setUsernameInput] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -167,7 +173,41 @@ export default function StatsPage() {
             <div className="font-display text-lg font-bold text-[var(--ga-text)] truncate">
               {profile.username}
             </div>
-            {isGuest ? (
+            <Card>
+        <CardTitle subtitle="Instala o Impostor no ecrã principal para abrir em ecrã inteiro como app nativa.">
+          Instalar App no Telemóvel
+        </CardTitle>
+
+        {isInstalled ? (
+          <div className="inline-flex items-center gap-2 text-xs text-[var(--ga-success)] font-medium">
+            <Check className="w-4 h-4" />
+            App já instalada e a correr em modo standalone!
+          </div>
+        ) : canPromptInstall ? (
+          <Button type="button" fullWidth onClick={promptInstall}>
+            <Download className="w-4 h-4" />
+            Instalar Impostor · GA
+          </Button>
+        ) : isIos ? (
+          <p className="text-xs text-[var(--ga-text-muted)] leading-relaxed">
+            No Safari (iPhone/iPad), toca no botão{" "}
+            <Share className="inline w-3.5 h-3.5 mx-0.5 text-[var(--ga-accent)]" />{" "}
+            <strong>Partilhar</strong> em baixo e escolhe{" "}
+            <strong>Adicionar ao ecrã principal</strong>.
+          </p>
+        ) : (
+          <div className="flex items-start gap-2.5 text-xs text-[var(--ga-text-muted)] leading-relaxed">
+            <Smartphone className="w-4 h-4 text-[var(--ga-accent)] shrink-0 mt-0.5" />
+            <span>
+              Abre o menu do browser (⋮ no Chrome/Android ou ícone de instalação
+              na barra de endereço no PC) e escolhe{" "}
+              <strong>Instalar aplicação</strong>.
+            </span>
+          </div>
+        )}
+      </Card>
+
+      {isGuest ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-mono-ga px-2 py-0.5 rounded bg-[var(--ga-surface-alt)] border border-[var(--ga-border)] text-[var(--ga-text-muted)] mt-1">
                 Sessão Convidado (Temporária)
               </span>
@@ -269,6 +309,40 @@ export default function StatsPage() {
             </div>
           ))}
         </div>
+      </Card>
+
+      <Card>
+        <CardTitle subtitle="Instala o Impostor no ecrã principal para abrir em ecrã inteiro como app nativa.">
+          Instalar App no Telemóvel
+        </CardTitle>
+
+        {isInstalled ? (
+          <div className="inline-flex items-center gap-2 text-xs text-[var(--ga-success)] font-medium">
+            <Check className="w-4 h-4" />
+            App já instalada e a correr em modo standalone!
+          </div>
+        ) : canPromptInstall ? (
+          <Button type="button" fullWidth onClick={promptInstall}>
+            <Download className="w-4 h-4" />
+            Instalar Impostor · GA
+          </Button>
+        ) : isIos ? (
+          <p className="text-xs text-[var(--ga-text-muted)] leading-relaxed">
+            No Safari (iPhone/iPad), toca no botão{" "}
+            <Share className="inline w-3.5 h-3.5 mx-0.5 text-[var(--ga-accent)]" />{" "}
+            <strong>Partilhar</strong> em baixo e escolhe{" "}
+            <strong>Adicionar ao ecrã principal</strong>.
+          </p>
+        ) : (
+          <div className="flex items-start gap-2.5 text-xs text-[var(--ga-text-muted)] leading-relaxed">
+            <Smartphone className="w-4 h-4 text-[var(--ga-accent)] shrink-0 mt-0.5" />
+            <span>
+              Abre o menu do browser (⋮ no Chrome/Android ou ícone de instalação
+              na barra de endereço no PC) e escolhe{" "}
+              <strong>Instalar aplicação</strong>.
+            </span>
+          </div>
+        )}
       </Card>
 
       {isGuest ? (

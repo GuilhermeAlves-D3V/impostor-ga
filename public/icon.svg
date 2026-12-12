@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#09090B"/>
+  <polygon
+    points="176,62 336,62 450,176 450,336 336,450 176,450 62,336 62,176"
+    stroke="#3781FC"
+    stroke-width="26"
+    stroke-linejoin="miter"
+  />
+  <!-- Minimalist geometric Impostor mask & visor -->
+  <path
+    d="M156 226 C156 174, 356 174, 356 226 L342 294 C336 322, 304 334, 256 334 C208 334, 176 322, 170 294 Z"
+    fill="#FFFFFF"
+  />
+  <rect x="194" y="232" width="44" height="24" rx="12" fill="#09090B"/>
+  <rect x="274" y="232" width="44" height="24" rx="12" fill="#09090B"/>
+  <rect x="234" y="294" width="44" height="10" rx="5" fill="#3781FC"/>
+</svg>

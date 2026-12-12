@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { AppHeader } from "@/components/AppHeader";
+import { PwaProvider } from "@/components/PwaManager";
 import { AuthProvider } from "@/context/AuthContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import "./globals.css";
@@ -27,6 +28,20 @@ export const metadata: Metadata = {
   title: "Impostor · GA",
   description:
     "Jogo de dedução social multiplayer em tempo real no telemóvel. Cria uma sala, dá pistas e descobre o Impostor.",
+  applicationName: "Impostor · GA",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Impostor",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export const viewport: Viewport = {
@@ -66,12 +81,14 @@ export default function RootLayout({
       </head>
       <body className="min-h-dvh flex flex-col">
         <ThemeProvider>
-          <AuthProvider>
-            <AppHeader />
-            <main className="w-full max-w-[540px] mx-auto px-4 py-5 flex-1 flex flex-col">
-              {children}
-            </main>
-          </AuthProvider>
+          <PwaProvider>
+            <AuthProvider>
+              <AppHeader />
+              <main className="w-full max-w-[540px] mx-auto px-4 py-5 flex-1 flex flex-col">
+                {children}
+              </main>
+            </AuthProvider>
+          </PwaProvider>
         </ThemeProvider>
       </body>
     </html>
