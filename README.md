@@ -21,7 +21,7 @@
 
 ## Como funciona na prática
 
-1. **O Anfitrião cria uma sala** (modo **Automático** com 18 baralhos temáticos ou modo **Moderador** com palavras manuais e rotação) e toca em **Convidar** para enviar o link no WhatsApp.
+1. **O Anfitrião cria uma sala** (modo **Automático** com 18 baralhos temáticos ou modo **Moderador** com palavras manuais e rotação) e partilha por **QR Code** (para os amigos apontarem a câmara) ou pelo botão **Convidar** no WhatsApp.
 2. **Os amigos abrem o link** — entram automaticamente na sala com confirmação visual e um **popup de mini perfil** para escolherem o nome e o avatar cartoon (16 animais).
 3. **Ecrã minimalista para convidados** — dentro da sala veem apenas o essencial (jogadores e estado de espera), com um botão discreto **Ver regras** caso queiram consultar as definições da partida.
 4. **Ronda de Pistas com cartão anti-espreitadelas** — cada jogador mantém o dedo pressionado (*Hold-to-Reveal*) para ver a sua palavra secreta. No modo **Infiltrado**, o Impostor recebe uma palavra parecida (ex.: `Elétrico 28` vs `Metro`); no modo **Cego**, tem de improvisar sem palavra.

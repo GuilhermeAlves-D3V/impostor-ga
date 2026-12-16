@@ -13,6 +13,7 @@ import {
   Pencil,
   Play,
   Plus,
+  QrCode,
   Share2,
   Sparkles,
   UserX,
@@ -24,6 +25,7 @@ import {
   MiniProfileModal,
   PROFILE_SETUP_STORAGE_KEY,
 } from "@/components/room/MiniProfileModal";
+import { RoomQrModal } from "@/components/room/RoomQrModal";
 import { RoomRulesModal } from "@/components/room/RoomRulesModal";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -80,6 +82,7 @@ export function LobbyView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [openedFromJoin, setOpenedFromJoin] = useState(false);
 
@@ -259,7 +262,7 @@ export function LobbyView({
 
       {canConfigure ? (
         <Card accent>
-          <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-3">
             <div className="font-display text-base font-bold text-[var(--ga-text)] truncate">
               {room.roomName}
             </div>
@@ -268,35 +271,47 @@ export function LobbyView({
                 {room.roomCode}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleCopyCode}
-                >
-                  {copied ? (
-                    <Check className="w-4 h-4 text-[var(--ga-success)]" aria-hidden="true" />
-                  ) : (
-                    <Copy className="w-4 h-4" aria-hidden="true" />
-                  )}
-                  {copied ? "Copiado" : "Código"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={handleShareLink}
-                >
-                  <Share2 className="w-4 h-4" aria-hidden="true" />
-                  Convidar
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleCopyCode}
+              >
+                {copied ? (
+                  <Check className="w-4 h-4 text-[var(--ga-success)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-4 h-4" aria-hidden="true" />
+                )}
+                {copied ? "Copiado" : "Código"}
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={() => setShowQrModal(true)}
+              >
+                <QrCode className="w-4 h-4" aria-hidden="true" />
+                QR Code
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                fullWidth
+                onClick={handleShareLink}
+              >
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+                Convidar
+              </Button>
             </div>
           </div>
         </Card>
       ) : (
-        <div className="flex items-center justify-between gap-3 rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] px-4 py-3">
+        <div className="flex items-center justify-between gap-2 rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] px-4 py-3">
           <div className="min-w-0">
             <h1 className="font-display text-base font-bold text-[var(--ga-text)] truncate">
               {room.roomName}
@@ -306,15 +321,28 @@ export function LobbyView({
             </span>
           </div>
 
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowRulesModal(true)}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            Ver regras
-          </Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowQrModal(true)}
+              aria-label="Mostrar QR Code da sala"
+              title="QR Code da sala"
+              className="px-2.5"
+            >
+              <QrCode className="w-4 h-4" aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowRulesModal(true)}
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              Ver regras
+            </Button>
+          </div>
         </div>
       )}
 
@@ -663,6 +691,15 @@ export function LobbyView({
         open={showRulesModal}
         room={room}
         onClose={() => setShowRulesModal(false)}
+      />
+
+      <RoomQrModal
+        open={showQrModal}
+        roomCode={room.roomCode}
+        roomName={room.roomName}
+        onClose={() => setShowQrModal(false)}
+        onShareLink={handleShareLink}
+        copied={copied}
       />
     </div>
   );
