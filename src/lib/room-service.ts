@@ -556,7 +556,9 @@ export async function resolveSubmittedLastGuess(params: {
     forfeited,
   });
 
-  await updateDoc(roomRef, {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "rooms", roomCode, "guesses", room.matchId));
+  batch.update(roomRef, {
     status: transition.nextStatus,
     roundNumber: transition.nextRoundNumber,
     players: transition.updatedPlayers,
@@ -567,6 +569,7 @@ export async function resolveSubmittedLastGuess(params: {
     revealedData: transition.revealedData,
     updatedAt: Date.now(),
   });
+  await batch.commit();
 }
 
 export async function endMatchEarly(roomCode: string): Promise<void> {

@@ -264,9 +264,11 @@ export default function RoomPage() {
       (snap) => {
         if (!snap.exists()) return;
         const data = snap.data() as LastGuessDoc;
-        if (!data.guess) return;
+        if (!data.guess || data.userId !== room.pendingLastGuess?.userId) {
+          return;
+        }
 
-        const lockKey = `${room.matchId}:${data.submittedAt}`;
+        const lockKey = `${room.matchId}:${data.userId}:${data.submittedAt}`;
         if (guessResolveLockRef.current === lockKey) return;
         guessResolveLockRef.current = lockKey;
 
