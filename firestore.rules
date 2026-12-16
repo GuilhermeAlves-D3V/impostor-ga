@@ -41,6 +41,7 @@ rules_version = '2';
 //   - players: list (required, <= 30 items, matches playerIds size; RoomPlayer maps:
 //                    userId, username, avatarUrl, isLeader, isAlive, turnIndex, optional hasVoted)
 //   - playerIds: list (required, <= 30 items)
+//   - profiles: map (optional, <= 30 entries, { username, avatarUrl } keyed by userId)
 //   - turnOrder: list (required, <= 30 items)
 //   - currentTurnIdx: int (required, 0..30)
 //   - pendingLastGuess: map | null (required, { userId, username } when map)
@@ -405,6 +406,7 @@ service cloud.firestore {
           'settings',
           'players',
           'playerIds',
+          'profiles',
           'turnOrder',
           'currentTurnIdx',
           'pendingLastGuess',
@@ -457,6 +459,7 @@ service cloud.firestore {
         isValidList(data.players, 30) &&
         isValidList(data.playerIds, 30) &&
         data.players.size() == data.playerIds.size() &&
+        (!('profiles' in data) || (data.profiles is map && data.profiles.size() <= 30)) &&
         isValidList(data.turnOrder, 30) &&
         data.currentTurnIdx is int && data.currentTurnIdx >= 0 && data.currentTurnIdx <= 30 &&
         isValidPendingLastGuess(data.pendingLastGuess) &&
@@ -528,32 +531,28 @@ service cloud.firestore {
         removed[0].userId == uid;
     }
 
+    function isValidProfileOverride(p) {
+      return p is map &&
+        p.keys().hasAll(['username', 'avatarUrl']) &&
+        p.keys().hasOnly(['username', 'avatarUrl']) &&
+        isValidString(p.username, 2, 32) &&
+        isValidNullableString(p.avatarUrl, 2048);
+    }
+
     function isUpdatingOwnLobbyProfile(uid) {
-      let added = request.resource.data.players.removeAll(resource.data.players);
-      let removed = resource.data.players.removeAll(request.resource.data.players);
       return resource.data.status == 'LOBBY' &&
         request.resource.data.status == 'LOBBY' &&
         uid in resource.data.playerIds &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'players',
+          'profiles',
           'updatedAt'
         ]) &&
-        request.resource.data.players.size() == resource.data.players.size() &&
-        (
-          (added.size() == 0 && removed.size() == 0) ||
-          (
-            added.size() == 1 &&
-            removed.size() == 1 &&
-            removed[0] is map &&
-            removed[0].keys().hasAll(['userId', 'isLeader', 'isAlive', 'turnIndex']) &&
-            isValidRoomPlayer(added[0]) &&
-            added[0].userId == uid &&
-            removed[0].userId == uid &&
-            added[0].isLeader == removed[0].isLeader &&
-            added[0].isAlive == removed[0].isAlive &&
-            added[0].turnIndex == removed[0].turnIndex
-          )
-        );
+        'profiles' in request.resource.data &&
+        request.resource.data.profiles is map &&
+        request.resource.data.profiles.size() <= 30 &&
+        request.resource.data.profiles.diff(resource.data.get('profiles', {})).affectedKeys().hasOnly([uid]) &&
+        uid in request.resource.data.profiles &&
+        isValidProfileOverride(request.resource.data.profiles[uid]);
     }
 
     function isValidPlayerSecret(data) {

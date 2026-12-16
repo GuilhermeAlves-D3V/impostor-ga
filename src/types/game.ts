@@ -116,6 +116,11 @@ export interface RevealedData {
   players: RevealedPlayer[];
 }
 
+export interface PlayerProfileOverride {
+  username: string;
+  avatarUrl: string | null;
+}
+
 export interface RoomDoc {
   roomCode: string;
   roomName: string;
@@ -130,6 +135,7 @@ export interface RoomDoc {
   settings: RoomSettings;
   players: RoomPlayer[];
   playerIds: string[];
+  profiles?: Record<string, PlayerProfileOverride>;
   turnOrder: string[];
   currentTurnIdx: number;
   pendingLastGuess: PendingLastGuess | null;

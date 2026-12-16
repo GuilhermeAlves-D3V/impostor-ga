@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { useAuth } from "@/context/AuthContext";
 import { getFirebaseDb } from "@/lib/firebase";
+import { applyRoomProfileOverrides } from "@/lib/game-engine";
 import {
   finalizeModeratorElection,
   finalizeVoting,
@@ -74,7 +75,7 @@ export default function RoomPage() {
           return;
         }
         setRoomMissing(false);
-        setRoom(snap.data() as RoomDoc);
+        setRoom(applyRoomProfileOverrides(snap.data() as RoomDoc));
       },
       (err) => {
         setRoomError(err.message);

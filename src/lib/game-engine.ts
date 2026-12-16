@@ -28,6 +28,22 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   chaosMode: false,
 };
 
+export function applyRoomProfileOverrides(room: RoomDoc): RoomDoc {
+  if (!room.profiles) return room;
+  return {
+    ...room,
+    players: room.players.map((player) => {
+      const override = room.profiles?.[player.userId];
+      if (!override) return player;
+      return {
+        ...player,
+        username: override.username,
+        avatarUrl: override.avatarUrl ?? null,
+      };
+    }),
+  };
+}
+
 export function generateRoomCode(rng: () => number = Math.random): string {
   let code = "";
   for (let i = 0; i < 4; i += 1) {

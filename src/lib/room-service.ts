@@ -14,6 +14,7 @@ import {
 import { getPairsByCategory } from "@/data/wordPairs";
 import { getFirebaseDb } from "@/lib/firebase";
 import {
+  applyRoomProfileOverrides,
   assignRoundRoles,
   buildRevealedPlayers,
   DEFAULT_ROOM_SETTINGS,
@@ -107,6 +108,7 @@ export async function createRoom(params: CreateRoomParams): Promise<string> {
     settings,
     players: [leaderPlayer],
     playerIds: [leaderId],
+    profiles: {},
     turnOrder: [],
     currentTurnIdx: 0,
     pendingLastGuess: null,
@@ -212,29 +214,18 @@ export async function updatePlayerProfileInRoom(
   avatarUrl: string | null
 ): Promise<void> {
   const db = requireDb();
-  const roomRef = doc(db, "rooms", roomCode);
   const trimmed = username.trim();
   if (trimmed.length < 2 || trimmed.length > 32) {
     throw new Error("O nome deve ter entre 2 e 32 caracteres.");
   }
 
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    if (!snap.exists()) return;
-    const room = snap.data() as RoomDoc;
-    if (room.status !== "LOBBY") return;
-    if (!room.playerIds.includes(userId)) return;
-
-    const nextPlayers = room.players.map((p) =>
-      p.userId === userId
-        ? { ...p, username: trimmed, avatarUrl: avatarUrl ?? null }
-        : p
-    );
-
-    tx.update(roomRef, {
-      players: nextPlayers,
-      updatedAt: Date.now(),
-    });
+  // Atomic per-key map update avoids concurrent transaction contention when many guests customize profiles at once.
+  await updateDoc(doc(db, "rooms", roomCode), {
+    [`profiles.${userId}`]: {
+      username: trimmed,
+      avatarUrl: avatarUrl ?? null,
+    },
+    updatedAt: Date.now(),
   });
 }
 
@@ -254,10 +245,13 @@ export async function kickPlayer(
     const nextPlayers = room.players.filter((p) => p.userId !== targetUserId);
     const nextPlayerIds = room.playerIds.filter((id) => id !== targetUserId);
     const nextSettings = sanitizeSettings(room.settings, nextPlayers.length);
+    const nextProfiles = { ...(room.profiles ?? {}) };
+    delete nextProfiles[targetUserId];
 
     tx.update(roomRef, {
       players: nextPlayers,
       playerIds: nextPlayerIds,
+      profiles: nextProfiles,
       moderatorId:
         room.moderatorId === targetUserId ? room.leaderId : room.moderatorId,
       settings: nextSettings,
@@ -465,7 +459,7 @@ export async function finalizeVoting(roomCode: string): Promise<void> {
       tx.get(privateRef),
     ]);
     if (!roomSnap.exists() || !privateSnap.exists()) return false;
-    const room = roomSnap.data() as RoomDoc;
+    const room = applyRoomProfileOverrides(roomSnap.data() as RoomDoc);
     if (room.status !== "VOTING") return false;
 
     const privateState = privateSnap.data() as PrivateRoundState;
@@ -548,7 +542,7 @@ export async function resolveSubmittedLastGuess(params: {
   ]);
 
   if (!roomSnap.exists() || !privateSnap.exists()) return;
-  const room = roomSnap.data() as RoomDoc;
+  const room = applyRoomProfileOverrides(roomSnap.data() as RoomDoc);
   if (room.status !== "IMPOSTOR_LAST_GUESS" || !room.pendingLastGuess) return;
 
   const privateState = privateSnap.data() as PrivateRoundState;
@@ -586,7 +580,7 @@ export async function endMatchEarly(roomCode: string): Promise<void> {
   ]);
   if (!roomSnap.exists()) return;
 
-  const room = roomSnap.data() as RoomDoc;
+  const room = applyRoomProfileOverrides(roomSnap.data() as RoomDoc);
   if (!privateSnap.exists()) {
     await resetToLobby(roomCode, room.players);
     return;
@@ -742,7 +736,7 @@ export async function finalizeModeratorElection(roomCode: string): Promise<void>
   const committed = await runTransaction(db, async (tx) => {
     const roomSnap = await tx.get(roomRef);
     if (!roomSnap.exists()) return false;
-    const room = roomSnap.data() as RoomDoc;
+    const room = applyRoomProfileOverrides(roomSnap.data() as RoomDoc);
     if (room.status !== "MODERATOR_ELECTION") return false;
 
     const votes: ModVoteDoc[] = [];
