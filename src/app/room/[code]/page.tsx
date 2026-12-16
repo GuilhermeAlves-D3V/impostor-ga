@@ -76,8 +76,8 @@ export default function RoomPage() {
         setRoomMissing(false);
         setRoom(applyRoomProfileOverrides(snap.data() as RoomDoc));
       },
-      (err) => {
-        setRoomError(err.message);
+      () => {
+        setRoomError("Não foi possível carregar a sala. Tenta novamente.");
       }
     );
 

@@ -259,7 +259,11 @@ export function AnimalAvatar({
   const fallbackId = getDeterministicAnimalId(username);
   const animal = fromUrl ?? getAnimalById(fallbackId);
 
-  if (avatarUrl && !avatarUrl.startsWith("animal:") && avatarUrl.startsWith("http")) {
+  const isTrustedGoogleAvatar =
+    typeof avatarUrl === "string" &&
+    avatarUrl.startsWith("https://lh3.googleusercontent.com/");
+
+  if (isTrustedGoogleAvatar) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
@@ -267,6 +271,7 @@ export function AnimalAvatar({
         alt={username}
         width={size}
         height={size}
+        referrerPolicy="no-referrer"
         className={`rounded-full object-cover shrink-0 border border-[var(--ga-border)] ${className}`}
         style={{ width: size, height: size }}
       />

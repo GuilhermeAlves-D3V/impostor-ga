@@ -10,7 +10,7 @@ rules_version = '2';
 //   - id: string (required, immutable, == userId)
 //   - username: string (required, 2..32 chars)
 //   - email: string (required, <= 254 chars)
-//   - avatarUrl: string | null (required, <= 2048 chars if string)
+//   - avatarUrl: string | null (required, <= 2048 chars; animal:<id> or https://lh3.googleusercontent.com/...)
 //   - customDecks: list (required, <= 50 items)
 //   - stats: map (required, keys: matchesPlayed, civilWins, impostorWins,
 //                 impostorGuessesCorrect, timesVotedOutAsCivil,
@@ -96,7 +96,7 @@ rules_version = '2';
 // Fields:
 //   - userId: string (required, immutable, == request.auth.uid, 1..128 chars)
 //   - username: string (required, 1..32 chars)
-//   - avatarUrl: string | null (required, <= 2048 chars if string)
+//   - avatarUrl: string | null (required, <= 2048 chars; animal:<id> or https://lh3.googleusercontent.com/...)
 //   - matchId: string (required, == room.matchId, 1..128 chars)
 //   - nominatedAt: int | timestamp (required)
 //
@@ -143,6 +143,17 @@ service cloud.firestore {
 
     function isValidNullableString(val, maxLen) {
       return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isValidAvatarUrl(val) {
+      return val == null || (
+        val is string &&
+        val.size() <= 2048 &&
+        (
+          val.matches('^animal:[a-z0-9_-]{1,32}$') ||
+          val.matches('^https://lh3\\.googleusercontent\\.com/.*')
+        )
+      );
     }
 
     function isValidTimestampOrMillis(val) {
@@ -240,7 +251,7 @@ service cloud.firestore {
         data.id == userId &&
         isValidString(data.username, 2, 32) &&
         isValidString(data.email, 0, 254) &&
-        isValidNullableString(data.avatarUrl, 2048) &&
+        isValidAvatarUrl(data.avatarUrl) &&
         isValidList(data.customDecks, 50) &&
         isValidUserStats(data.stats) &&
         isValidList(data.recordedMatchIds, 500);
@@ -473,7 +484,7 @@ service cloud.firestore {
         ]) &&
         isValidString(player.userId, 1, 128) &&
         isValidString(player.username, 2, 32) &&
-        isValidNullableString(player.avatarUrl, 2048) &&
+        isValidAvatarUrl(player.avatarUrl) &&
         player.isLeader is bool &&
         player.isAlive is bool &&
         player.turnIndex is int &&
@@ -519,7 +530,7 @@ service cloud.firestore {
         p.keys().hasAll(['username', 'avatarUrl']) &&
         p.keys().hasOnly(['username', 'avatarUrl']) &&
         isValidString(p.username, 2, 32) &&
-        isValidNullableString(p.avatarUrl, 2048);
+        isValidAvatarUrl(p.avatarUrl);
     }
 
     function isUpdatingOwnLobbyProfile(uid) {
@@ -649,7 +660,7 @@ service cloud.firestore {
         isValidString(data.userId, 1, 128) &&
         data.userId == request.auth.uid &&
         isValidString(data.username, 1, 32) &&
-        isValidNullableString(data.avatarUrl, 2048) &&
+        isValidAvatarUrl(data.avatarUrl) &&
         isValidString(data.matchId, 1, 128) &&
         data.matchId == getRoom(roomCode).data.matchId &&
         isValidTimestampOrMillis(data.nominatedAt);
