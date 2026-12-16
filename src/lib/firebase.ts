@@ -46,7 +46,7 @@ function ensureAppCheck(app: FirebaseApp): void {
   }
 }
 
-export function getFirebaseApp(): FirebaseApp | null {
+function getFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured()) return null;
   if (cachedApp) return cachedApp;
   cachedApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);

@@ -22,7 +22,6 @@
   --ga-accent: var(--ga-blue-400);
   --ga-accent-solid: var(--ga-blue-600);
   --ga-accent-solid-hover: var(--ga-blue-500);
-  --ga-accent-hover: var(--ga-blue-600);
   --ga-accent-soft: var(--ga-blue-950);
   --ga-accent-soft-text: var(--ga-blue-100);
   --ga-accent-text: #ffffff;
@@ -43,7 +42,6 @@
   --ga-accent: var(--ga-blue-600);
   --ga-accent-solid: var(--ga-blue-600);
   --ga-accent-solid-hover: var(--ga-blue-800);
-  --ga-accent-hover: var(--ga-blue-800);
   --ga-accent-soft: var(--ga-blue-100);
   --ga-accent-soft-text: var(--ga-blue-950);
   --ga-accent-text: #ffffff;

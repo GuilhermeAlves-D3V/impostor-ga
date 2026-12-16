@@ -92,11 +92,7 @@ export default function StatsPage() {
     setSavedOk(false);
     setError(null);
     try {
-      const updated = await updateUsername(
-        firebaseUser.uid,
-        profile.username,
-        displayedUsername
-      );
+      const updated = await updateUsername(firebaseUser.uid, displayedUsername);
       if (activeRoom) {
         updatePlayerProfileInRoom(
           activeRoom.code,

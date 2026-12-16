@@ -97,11 +97,7 @@ export default function HomePage() {
       let playerName = profile.username;
       const trimmedInput = effectiveJoinName.trim();
       if (trimmedInput && trimmedInput !== profile.username) {
-        playerName = await updateUsername(
-          firebaseUser.uid,
-          profile.username,
-          trimmedInput
-        );
+        playerName = await updateUsername(firebaseUser.uid, trimmedInput);
         try {
           window.localStorage.setItem(PROFILE_SETUP_STORAGE_KEY, "1");
         } catch {

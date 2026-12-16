@@ -104,7 +104,6 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
 
 export async function updateUsername(
   userId: string,
-  _currentUsername: string,
   nextUsername: string
 ): Promise<string> {
   const db = getFirebaseDb();
