@@ -17,10 +17,8 @@ rules_version = '2';
 //                 currentWinStreak, bestWinStreak; non-negative ints)
 //   - recordedMatchIds: list (required, <= 500 items)
 //
-// Collection: usernames
-// Document ID: {usernameLower} (2..32 chars)
-// Fields:
-//   - uid: string (required, immutable, == request.auth.uid)
+// Collection: usernames (DEPRECATED / LOCKED — unused; all read/write denied)
+// Document ID: {usernameLower}
 //
 // Collection: rooms
 // Document ID: {roomCode} (3..16 chars)
@@ -49,6 +47,7 @@ rules_version = '2';
 //   - revealedData: map | null (required, MUST be null unless status == 'GAME_OVER')
 //   - createdAt: int | timestamp (required, immutable)
 //   - updatedAt: int | timestamp (required)
+//   - expiresAt: timestamp (optional, TTL auto-expiry)
 //
 // Subcollection: rooms/{roomCode}/secrets
 // Document ID: {userId}
@@ -124,15 +123,6 @@ service cloud.firestore {
 
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    function isDocOwner() {
-      return isAuthenticated() && request.auth.uid == resource.data.uid;
-    }
-
-    function uidUnchanged() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == request.auth.uid;
     }
 
     function hasRequiredFields(fields) {
@@ -254,15 +244,6 @@ service cloud.firestore {
         isValidList(data.customDecks, 50) &&
         isValidUserStats(data.stats) &&
         isValidList(data.recordedMatchIds, 500);
-    }
-
-    function isValidUsernameMapping(data, usernameLower) {
-      return isValidString(usernameLower, 2, 32) &&
-        hasOnlyAllowedFields(['uid']) &&
-        hasRequiredFields(['uid']) &&
-        isValidString(data.uid, 1, 128) &&
-        data.uid == request.auth.uid &&
-        uidUnchanged();
     }
 
     function isValidRoomSettings(settings) {
@@ -413,7 +394,8 @@ service cloud.firestore {
           'lastRoundBanner',
           'revealedData',
           'createdAt',
-          'updatedAt'
+          'updatedAt',
+          'expiresAt'
         ]) &&
         hasRequiredFields([
           'roomCode',
@@ -466,7 +448,8 @@ service cloud.firestore {
         isValidLastRoundBanner(data.lastRoundBanner) &&
         isValidRevealedData(data.revealedData, data.status) &&
         isValidTimestampOrMillis(data.createdAt) &&
-        isValidTimestampOrMillis(data.updatedAt);
+        isValidTimestampOrMillis(data.updatedAt) &&
+        (!('expiresAt' in data) || data.expiresAt is timestamp);
     }
 
     function isValidRoomPlayer(player) {
@@ -711,18 +694,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 2. Username uniqueness index (no PII — maps lowercase username to uid)
+    // 2. Legacy username index (deprecated and unused — fully locked down)
     match /usernames/{usernameLower} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() &&
-        isValidUsernameMapping(request.resource.data, usernameLower);
-      allow update: if false;
-      allow delete: if isDocOwner();
+      allow read, write: if false;
     }
 
     // 3. Public room state (never exposes secret words/roles before GAME_OVER)
     match /rooms/{roomCode} {
-      allow read: if isAuthenticated();
+      allow get: if isAuthenticated();
+      allow list: if false;
 
       allow create: if isAuthenticated() &&
         isValidRoom(request.resource.data, roomCode) &&

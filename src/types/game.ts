@@ -143,6 +143,7 @@ export interface RoomDoc {
   revealedData: RevealedData | null;
   createdAt: number;
   updatedAt: number;
+  expiresAt?: unknown;
 }
 
 export interface PlayerSecret {

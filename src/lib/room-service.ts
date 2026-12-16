@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   arrayRemove,
   arrayUnion,
   collection,
@@ -44,6 +45,12 @@ function requireDb() {
   const db = getFirebaseDb();
   if (!db) throw new Error("Firebase não configurado.");
   return db;
+}
+
+const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+
+function nextRoomExpiry(): Timestamp {
+  return Timestamp.fromMillis(Date.now() + ROOM_TTL_MS);
 }
 
 function createId(): string {
@@ -116,6 +123,7 @@ export async function createRoom(params: CreateRoomParams): Promise<string> {
     revealedData: null,
     createdAt: now,
     updatedAt: now,
+    expiresAt: nextRoomExpiry(),
   };
 
   await setDoc(doc(db, "rooms", roomCode), roomDoc);
@@ -143,6 +151,15 @@ export async function joinRoom(
   const room = snap.data() as RoomDoc;
   if (room.playerIds.includes(userId)) {
     return roomCode;
+  }
+
+  const expiryMillis =
+    room.expiresAt &&
+    typeof (room.expiresAt as { toMillis?: () => number }).toMillis === "function"
+      ? (room.expiresAt as { toMillis: () => number }).toMillis()
+      : null;
+  if (expiryMillis !== null && expiryMillis < Date.now()) {
+    throw new Error("Esta sala expirou. Pede ao anfitrião para criar uma nova.");
   }
 
   if (room.status !== "LOBBY") {
@@ -272,6 +289,7 @@ export async function updateRoomSettings(
     settings: sanitized,
     ...(extra ?? {}),
     updatedAt: Date.now(),
+    expiresAt: nextRoomExpiry(),
   });
 }
 
@@ -365,6 +383,7 @@ export async function launchRound(params: {
     lastRoundBanner: null,
     revealedData: null,
     updatedAt: Date.now(),
+    expiresAt: nextRoomExpiry(),
   });
 
   await batch.commit();
@@ -397,6 +416,7 @@ export async function startVoting(room: RoomDoc): Promise<void> {
     voteRound: room.voteRound + 1,
     lastRoundBanner: null,
     updatedAt: Date.now(),
+    expiresAt: nextRoomExpiry(),
   });
 
   await batch.commit();
@@ -414,6 +434,7 @@ export async function startAnotherClueRound(room: RoomDoc): Promise<void> {
     currentTurnIdx: 0,
     lastRoundBanner: null,
     updatedAt: Date.now(),
+    expiresAt: nextRoomExpiry(),
   });
 }
 
@@ -821,6 +842,7 @@ export async function resetToLobby(
       isAlive: true,
     })),
     updatedAt: Date.now(),
+    expiresAt: nextRoomExpiry(),
   });
 
   await batch.commit();
