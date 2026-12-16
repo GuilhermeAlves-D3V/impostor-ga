@@ -1,5 +1,12 @@
 import type { User } from "firebase/auth";
-import { doc, getDoc, runTransaction, setDoc, updateDoc } from "firebase/firestore";
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  runTransaction,
+  setDoc,
+  updateDoc,
+} from "firebase/firestore";
 import { generateRandomAnimalIdentity } from "@/data/animals";
 import { getFirebaseDb } from "@/lib/firebase";
 import { computeNextUserStats } from "@/lib/game-engine";
@@ -161,6 +168,12 @@ export async function saveCustomDecks(
 
   const userRef = doc(db, "users", userId);
   await updateDoc(userRef, { customDecks: decks });
+}
+
+export async function deleteUserProfile(userId: string): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase não configurado.");
+  await deleteDoc(doc(db, "users", userId));
 }
 
 export async function recordMatchStats(

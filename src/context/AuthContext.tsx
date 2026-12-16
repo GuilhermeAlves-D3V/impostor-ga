@@ -11,12 +11,14 @@ import {
 } from "react";
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   EmailAuthProvider,
   getRedirectResult,
   GoogleAuthProvider,
   linkWithCredential,
   linkWithPopup,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
@@ -31,7 +33,11 @@ import {
   getFirebaseDb,
   isFirebaseConfigured,
 } from "@/lib/firebase";
-import { ensureUserProfile, updateUserEmail } from "@/lib/user-service";
+import {
+  deleteUserProfile,
+  ensureUserProfile,
+  updateUserEmail,
+} from "@/lib/user-service";
 import type { UserProfile } from "@/types/game";
 
 interface AuthContextValue {
@@ -45,6 +51,7 @@ interface AuthContextValue {
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -59,6 +66,7 @@ const AuthContext = createContext<AuthContextValue>({
   signInWithEmail: async () => {},
   registerWithEmail: async () => {},
   signOut: async () => {},
+  deleteAccount: async () => {},
   clearError: () => {},
 });
 
@@ -294,6 +302,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await firebaseSignOut(auth);
   }, []);
 
+  const deleteAccount = useCallback(async () => {
+    const auth = getFirebaseAuth();
+    const user = auth?.currentUser;
+    if (!auth || !user) return;
+    setAuthError(null);
+
+    try {
+      await deleteUserProfile(user.uid);
+      try {
+        window.localStorage.removeItem("ga-impostor-profile-setup");
+        window.localStorage.removeItem("ga-impostor-pwa-dismissed");
+      } catch {
+        // ignore storage errors
+      }
+      try {
+        await deleteUser(user);
+      } catch (delErr) {
+        const code = (delErr as { code?: string })?.code ?? "";
+        if (code === "auth/requires-recent-login") {
+          const isGoogleUser = user.providerData.some(
+            (p) => p.providerId === "google.com"
+          );
+          if (isGoogleUser) {
+            await reauthenticateWithPopup(user, new GoogleAuthProvider());
+            await deleteUser(user);
+            return;
+          }
+          await firebaseSignOut(auth);
+          const msg =
+            "Os teus dados foram apagados. Por segurança, volta a entrar se quiseres remover também o login de email.";
+          setAuthError(msg);
+          throw new Error(msg);
+        }
+        throw delErr;
+      }
+    } catch (err) {
+      setAuthError(formatAuthError(err));
+      throw err;
+    }
+  }, []);
+
   const clearError = useCallback(() => setAuthError(null), []);
 
   return (
@@ -309,6 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signInWithEmail,
         registerWithEmail,
         signOut,
+        deleteAccount,
         clearError,
       }}
     >

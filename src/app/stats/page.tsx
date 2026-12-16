@@ -15,6 +15,7 @@ import {
   Share,
   ShieldCheck,
   Smartphone,
+  Trash2,
   UserPlus,
 } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
@@ -42,6 +43,7 @@ export default function StatsPage() {
     signInWithEmail,
     registerWithEmail,
     signOut,
+    deleteAccount,
   } = useAuth();
   const { canPromptInstall, isIos, isInstalled, promptInstall } =
     usePwaInstall();
@@ -56,6 +58,8 @@ export default function StatsPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   if (!configured) return <FirebaseSetupNotice />;
 
@@ -138,6 +142,21 @@ export default function StatsPage() {
       // handled in authError
     } finally {
       setAuthBusy(false);
+    }
+  }
+
+  async function handleDeleteAccount() {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    clearError();
+    try {
+      await deleteAccount();
+      setConfirmDelete(false);
+      setUsernameInput(null);
+    } catch {
+      // handled in authError
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -425,11 +444,67 @@ export default function StatsPage() {
           </div>
         </Card>
       ) : (
-        <Button type="button" variant="danger" fullWidth onClick={signOut}>
-          <LogOut className="w-4 h-4" />
+        <Button type="button" variant="secondary" fullWidth onClick={signOut}>
+          <LogOut className="w-4 h-4" aria-hidden="true" />
           Terminar Sessão (Voltar a Convidado)
         </Button>
       )}
+
+      <Card>
+        <div className="flex flex-col gap-3">
+          <div>
+            <h2 className="font-display text-sm font-bold text-[var(--ga-text)]">
+              Privacidade e Dados
+            </h2>
+            <p className="text-xs text-[var(--ga-text-muted)] mt-0.5">
+              Podes apagar permanentemente o teu perfil, baralhos personalizados e estatísticas a qualquer momento.
+            </p>
+          </div>
+
+          {!confirmDelete ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              fullWidth
+              disabled={deleteBusy}
+              onClick={() => setConfirmDelete(true)}
+              className="text-[var(--ga-danger)] hover:text-[var(--ga-danger)] hover:bg-[var(--ga-danger)]/10"
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              Apagar Conta e Dados
+            </Button>
+          ) : (
+            <div className="rounded-[var(--ga-radius)] border border-[var(--ga-danger)]/40 bg-[var(--ga-danger)]/10 p-3 flex flex-col gap-2.5">
+              <p className="text-xs text-[var(--ga-text)] font-medium">
+                Tens a certeza? Esta ação é irreversível e elimina o teu perfil,
+                win streaks e baralhos guardados.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={deleteBusy}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  disabled={deleteBusy}
+                  onClick={handleDeleteAccount}
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  Confirmar
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
     </div>
   );
 }
