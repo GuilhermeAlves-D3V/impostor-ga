@@ -136,7 +136,7 @@ export default function HomePage() {
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-[var(--ga-text-muted)]">
+            <p className="text-xs text-[var(--ga-text-muted)]">
               {isGuest
                 ? "Toca para mudar animal, nome ou guardar win streaks"
                 : "Ver perfil, estatísticas e win streaks"}
@@ -170,7 +170,7 @@ export default function HomePage() {
                 <Sparkles className="w-4 h-4 text-[var(--ga-accent)] shrink-0" />
                 Categorias
               </div>
-              <p className="text-[11px] text-[var(--ga-text-muted)] mt-1 leading-snug">
+              <p className="text-xs text-[var(--ga-text-muted)] mt-1 leading-snug">
                 Palavras automáticas por tema. Todos jogam.
               </p>
             </button>
@@ -188,7 +188,7 @@ export default function HomePage() {
                 <Crown className="w-4 h-4 text-[var(--ga-warning)] shrink-0" />
                 Moderador
               </div>
-              <p className="text-[11px] text-[var(--ga-text-muted)] mt-1 leading-snug">
+              <p className="text-xs text-[var(--ga-text-muted)] mt-1 leading-snug">
                 1 moderador escreve as palavras e roda por ronda.
               </p>
             </button>

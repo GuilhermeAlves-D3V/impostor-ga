@@ -13,7 +13,6 @@ import { LobbyView } from "@/components/room/LobbyView";
 import { ModeratorElectionView } from "@/components/room/ModeratorElectionView";
 import { RoleAssignmentView } from "@/components/room/RoleAssignmentView";
 import { VotingView } from "@/components/room/VotingView";
-import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { useAuth } from "@/context/AuthContext";
 import { getFirebaseDb } from "@/lib/firebase";
@@ -335,11 +334,12 @@ export default function RoomPage() {
             >
               Sala não encontrada
             </CardTitle>
-            <Link href="/">
-              <Button variant="secondary" size="sm">
-                <ArrowLeft className="w-4 h-4" />
-                Voltar ao Início
-              </Button>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border-strong)] hover:border-[var(--ga-accent)] text-xs font-semibold text-[var(--ga-text)] transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              Voltar ao Início
             </Link>
           </div>
         </div>
@@ -357,11 +357,12 @@ export default function RoomPage() {
             <p className="text-sm text-[var(--ga-text-muted)] mb-4">
               {roomError}
             </p>
-            <Link href="/">
-              <Button variant="secondary" size="sm">
-                <ArrowLeft className="w-4 h-4" />
-                Voltar ao Início
-              </Button>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border-strong)] hover:border-[var(--ga-accent)] text-xs font-semibold text-[var(--ga-text)] transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              Voltar ao Início
             </Link>
           </div>
         </div>

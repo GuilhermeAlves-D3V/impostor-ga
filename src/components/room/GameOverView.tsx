@@ -269,7 +269,7 @@ export function GameOverView({
                 <span
                   className={`text-[11px] font-mono-ga uppercase font-semibold px-2 py-0.5 rounded shrink-0 ${
                     isImp
-                      ? "bg-[var(--ga-danger)] text-white"
+                      ? "bg-[var(--ga-danger-solid)] text-white"
                       : "bg-[var(--ga-surface)] border border-[var(--ga-border)] text-[var(--ga-text-muted)]"
                   }`}
                 >

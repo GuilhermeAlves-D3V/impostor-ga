@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { BookOpen, X } from "lucide-react";
 import { WORD_CATEGORIES } from "@/data/wordPairs";
 import type { RoomDoc } from "@/types/game";
@@ -12,13 +12,41 @@ interface RoomRulesModalProps {
 }
 
 export function RoomRulesModal({ open, room, onClose }: RoomRulesModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus();
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      opener?.focus?.();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -40,7 +68,7 @@ export function RoomRulesModal({ open, room, onClose }: RoomRulesModalProps) {
       value:
         room.gameMode === "MODERATOR"
           ? "Moderador rotativo"
-          : "Categorias (todos jogam)",
+          : "Automático (todos jogam)",
     },
     { label: "Baralho", value: deckLabel },
     {
@@ -65,19 +93,20 @@ export function RoomRulesModal({ open, room, onClose }: RoomRulesModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-[2px] p-3"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-[2px] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="room-rules-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[440px] rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] p-4 shadow-2xl max-h-[85dvh] overflow-y-auto"
+        ref={dialogRef}
+        className="w-full max-w-[440px] rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border-strong)] p-4 shadow-2xl max-h-[85dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-[var(--ga-accent)]" />
+            <BookOpen className="w-4 h-4 text-[var(--ga-accent)]" aria-hidden="true" />
             <h2
               id="room-rules-title"
               className="font-display text-base font-bold text-[var(--ga-text)]"
@@ -86,12 +115,13 @@ export function RoomRulesModal({ open, room, onClose }: RoomRulesModalProps) {
             </h2>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Fechar regras"
-            className="p-1.5 rounded-[var(--ga-radius)] text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] cursor-pointer"
+            className="inline-flex items-center justify-center w-11 h-11 -mr-1.5 rounded-[var(--ga-radius)] text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:bg-[var(--ga-surface-alt)] cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -99,7 +129,7 @@ export function RoomRulesModal({ open, room, onClose }: RoomRulesModalProps) {
           {rulesList.map((item) => (
             <div
               key={item.label}
-              className="py-2 flex items-center justify-between gap-3 text-xs"
+              className="py-2.5 flex items-center justify-between gap-3 text-xs"
             >
               <dt className="text-[var(--ga-text-muted)]">{item.label}</dt>
               <dd className="font-semibold text-[var(--ga-text)] text-right">

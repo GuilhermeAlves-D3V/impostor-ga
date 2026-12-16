@@ -109,11 +109,12 @@ export default function DecksPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <Link href="/">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="w-4 h-4" />
-            Voltar
-          </Button>
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 -ml-2 rounded-[var(--ga-radius)] text-xs font-semibold text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:bg-[var(--ga-surface-alt)] transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          Voltar
         </Link>
         <h1 className="font-display text-lg font-bold">
           Baralhos Personalizados
@@ -179,10 +180,10 @@ export default function DecksPage() {
                     onClick={() =>
                       setDraftPairs((prev) => prev.filter((_, i) => i !== idx))
                     }
-                    className="text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] cursor-pointer"
+                    className="inline-flex items-center justify-center w-11 h-11 -my-2 -mr-2 text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] cursor-pointer shrink-0"
                     aria-label="Remover par"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </li>
               ))}
@@ -222,10 +223,10 @@ export default function DecksPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => handleDeleteDeck(deck.deckId)}
-                  className="p-2 text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] cursor-pointer"
+                  className="inline-flex items-center justify-center w-11 h-11 -mr-1.5 text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] cursor-pointer shrink-0"
                   aria-label={`Apagar ${deck.title}`}
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               </li>
             ))}

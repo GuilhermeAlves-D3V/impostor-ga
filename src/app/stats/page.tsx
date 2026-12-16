@@ -164,11 +164,12 @@ export default function StatsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <Link href="/">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="w-4 h-4" />
-            Voltar
-          </Button>
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 -ml-2 rounded-[var(--ga-radius)] text-xs font-semibold text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:bg-[var(--ga-surface-alt)] transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          Voltar
         </Link>
         <h1 className="font-display text-lg font-bold">Perfil & Estatísticas</h1>
       </div>

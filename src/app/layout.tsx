@@ -47,6 +47,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#09090B",
 };
 
@@ -82,7 +83,7 @@ export default function RootLayout({
           <PwaProvider>
             <AuthProvider>
               <AppHeader />
-              <main className="w-full max-w-[540px] mx-auto px-4 py-5 flex-1 flex flex-col">
+              <main className="w-full max-w-[540px] mx-auto px-4 pt-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] flex-1 flex flex-col">
                 {children}
               </main>
             </AuthProvider>

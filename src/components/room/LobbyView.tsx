@@ -249,9 +249,9 @@ export function LobbyView({
               type="button"
               onClick={onDismissJoined}
               aria-label="Fechar confirmação"
-              className="text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] p-0.5 cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center w-9 h-9 -mr-1.5 rounded-[var(--ga-radius)] text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] cursor-pointer shrink-0"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -259,39 +259,39 @@ export function LobbyView({
 
       {canConfigure ? (
         <Card accent>
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="font-display text-sm font-bold text-[var(--ga-text)] truncate">
-                {room.roomName}
-              </div>
-              <div className="font-mono-ga text-3xl font-bold tracking-[0.2em] text-[var(--ga-text)] mt-0.5">
+          <div className="flex flex-col gap-2.5">
+            <div className="font-display text-base font-bold text-[var(--ga-text)] truncate">
+              {room.roomName}
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="font-mono-ga text-3xl font-bold tracking-[0.2em] text-[var(--ga-text)]">
                 {room.roomCode}
               </div>
-            </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={handleCopyCode}
-              >
-                {copied ? (
-                  <Check className="w-4 h-4 text-[var(--ga-success)]" />
-                ) : (
-                  <Copy className="w-4 h-4" />
-                )}
-                {copied ? "Copiado" : "Código"}
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={handleShareLink}
-              >
-                <Share2 className="w-4 h-4" />
-                Convidar
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleCopyCode}
+                >
+                  {copied ? (
+                    <Check className="w-4 h-4 text-[var(--ga-success)]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  {copied ? "Copiado" : "Código"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={handleShareLink}
+                >
+                  <Share2 className="w-4 h-4" aria-hidden="true" />
+                  Convidar
+                </Button>
+              </div>
             </div>
           </div>
         </Card>
@@ -371,7 +371,7 @@ export function LobbyView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1 shrink-0 -mr-1.5">
                   {isSelf && (
                     <button
                       type="button"
@@ -379,11 +379,11 @@ export function LobbyView({
                         setOpenedFromJoin(false);
                         setShowProfileModal(true);
                       }}
-                      className="text-[var(--ga-text-muted)] hover:text-[var(--ga-accent)] p-1.5 rounded cursor-pointer"
+                      className="inline-flex items-center justify-center w-11 h-11 rounded-[var(--ga-radius)] text-[var(--ga-text-muted)] hover:text-[var(--ga-accent)] hover:bg-[var(--ga-surface)] cursor-pointer"
                       aria-label="Editar o teu nome e imagem"
                       title="Editar nome e imagem"
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <Pencil className="w-4 h-4" aria-hidden="true" />
                     </button>
                   )}
 
@@ -391,10 +391,10 @@ export function LobbyView({
                     <button
                       type="button"
                       onClick={() => kickPlayer(room.roomCode, player.userId)}
-                      className="text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] p-1.5 rounded cursor-pointer"
+                      className="inline-flex items-center justify-center w-11 h-11 rounded-[var(--ga-radius)] text-[var(--ga-text-muted)] hover:text-[var(--ga-danger)] hover:bg-[var(--ga-surface)] cursor-pointer"
                       aria-label={`Remover ${player.username}`}
                     >
-                      <UserX className="w-4 h-4" />
+                      <UserX className="w-4 h-4" aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -406,16 +406,16 @@ export function LobbyView({
 
       {canConfigure && (
         <Card>
-          <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
             <h2 className="font-display text-base font-bold text-[var(--ga-text)]">
               Configuração
             </h2>
             <button
               type="button"
               onClick={() => setShowRulesModal(true)}
-              className="inline-flex items-center gap-1 text-xs text-[var(--ga-text-muted)] hover:text-[var(--ga-accent)] cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2.5 -mr-2 rounded-[var(--ga-radius)] text-xs font-medium text-[var(--ga-text-muted)] hover:text-[var(--ga-accent)] hover:bg-[var(--ga-surface-alt)] cursor-pointer"
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
               Regras
             </button>
           </div>
@@ -426,26 +426,28 @@ export function LobbyView({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  aria-pressed={room.gameMode === "CATEGORIES"}
                   onClick={() => switchGameMode("CATEGORIES")}
                   className={`min-h-[44px] px-3 py-2 rounded-[var(--ga-radius)] text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                     room.gameMode === "CATEGORIES"
-                      ? "bg-[var(--ga-accent)] text-white border-[var(--ga-accent)]"
-                      : "bg-[var(--ga-surface-alt)] text-[var(--ga-text)] border-[var(--ga-border)]"
+                      ? "bg-[var(--ga-accent-solid)] text-white border-[var(--ga-accent-solid)]"
+                      : "bg-[var(--ga-surface-alt)] text-[var(--ga-text)] border-[var(--ga-border-strong)]"
                   }`}
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Baralhos
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  Automático
                 </button>
                 <button
                   type="button"
+                  aria-pressed={room.gameMode === "MODERATOR"}
                   onClick={() => switchGameMode("MODERATOR")}
                   className={`min-h-[44px] px-3 py-2 rounded-[var(--ga-radius)] text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                     room.gameMode === "MODERATOR"
-                      ? "bg-[var(--ga-accent)] text-white border-[var(--ga-accent)]"
-                      : "bg-[var(--ga-surface-alt)] text-[var(--ga-text)] border-[var(--ga-border)]"
+                      ? "bg-[var(--ga-accent-solid)] text-white border-[var(--ga-accent-solid)]"
+                      : "bg-[var(--ga-surface-alt)] text-[var(--ga-text)] border-[var(--ga-border-strong)]"
                   }`}
                 >
-                  <Crown className="w-3.5 h-3.5" />
+                  <Crown className="w-3.5 h-3.5" aria-hidden="true" />
                   Moderador
                 </button>
               </div>
@@ -460,12 +462,13 @@ export function LobbyView({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       disabled={opt.disabled}
                       onClick={() => patchSettings({ source: opt.id })}
-                      className={`min-h-[42px] px-2 py-2 rounded-[var(--ga-radius)] text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`min-h-[44px] px-2 py-2 rounded-[var(--ga-radius)] text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         active
-                          ? "bg-[var(--ga-accent)] text-white border-[var(--ga-accent)]"
-                          : "bg-[var(--ga-surface-alt)] text-[var(--ga-text)] border-[var(--ga-border)]"
+                          ? "bg-[var(--ga-accent-solid)] text-white border-[var(--ga-accent-solid)]"
+                          : "bg-[var(--ga-surface-alt)] text-[var(--ga-text)] border-[var(--ga-border-strong)]"
                       }`}
                     >
                       {opt.label}
@@ -476,11 +479,12 @@ export function LobbyView({
 
               {room.settings.source === "PRESET" && (
                 <select
+                  aria-label="Selecionar baralho"
                   value={room.settings.selectedCategory ?? "ALL"}
                   onChange={(e) =>
                     patchSettings({ selectedCategory: e.target.value })
                   }
-                  className="w-full min-h-[44px] mt-1 px-3 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border)] text-sm text-[var(--ga-text)]"
+                  className="w-full min-h-[48px] mt-1 px-3 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border-strong)] text-base text-[var(--ga-text)]"
                 >
                   <option value="ALL">
                     Todos os Baralhos ({PRESET_WORD_PAIRS.length} pares)
@@ -507,13 +511,14 @@ export function LobbyView({
                     </div>
                   ) : (
                     <select
+                      aria-label="Selecionar baralho personalizado"
                       value={room.settings.selectedDeckId ?? ""}
                       onChange={(e) =>
                         patchSettings({
                           selectedDeckId: e.target.value || null,
                         })
                       }
-                      className="w-full min-h-[44px] px-3 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border)] text-sm text-[var(--ga-text)]"
+                      className="w-full min-h-[48px] px-3 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border-strong)] text-base text-[var(--ga-text)]"
                     >
                       <option value="">Seleciona um baralho...</option>
                       {userDecks.map((deck) => (
@@ -531,7 +536,10 @@ export function LobbyView({
               <div>
                 <div className="text-sm font-medium">Impostores</div>
                 <div className="text-xs text-[var(--ga-text-muted)]">
-                  Máx. {maxImpostors} para {participating.length} jogadores
+                  Máx. {maxImpostors} para{" "}
+                  {participating.length === 1
+                    ? "1 jogador"
+                    : `${participating.length} jogadores`}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -544,9 +552,9 @@ export function LobbyView({
                     })
                   }
                   aria-label="Menos um impostor"
-                  className="w-10 h-10 rounded-[var(--ga-radius)] border border-[var(--ga-border)] bg-[var(--ga-surface-alt)] flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                  className="w-11 h-11 rounded-[var(--ga-radius)] border border-[var(--ga-border-strong)] bg-[var(--ga-surface-alt)] flex items-center justify-center disabled:opacity-40 cursor-pointer"
                 >
-                  <Minus className="w-4 h-4" />
+                  <Minus className="w-4 h-4" aria-hidden="true" />
                 </button>
                 <span className="font-mono-ga text-base font-bold w-6 text-center">
                   {room.settings.impostorCount}
@@ -560,9 +568,9 @@ export function LobbyView({
                     })
                   }
                   aria-label="Mais um impostor"
-                  className="w-10 h-10 rounded-[var(--ga-radius)] border border-[var(--ga-border)] bg-[var(--ga-surface-alt)] flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                  className="w-11 h-11 rounded-[var(--ga-radius)] border border-[var(--ga-border-strong)] bg-[var(--ga-surface-alt)] flex items-center justify-center disabled:opacity-40 cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>

@@ -90,7 +90,7 @@ export function SecretCard({ secret }: SecretCardProps) {
         </div>
       ) : isMod ? (
         <div className="flex flex-col items-center gap-2 pointer-events-none">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-ga uppercase tracking-wider px-2.5 py-1 rounded bg-[var(--ga-accent)] text-white font-semibold">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-ga uppercase tracking-wider px-2.5 py-1 rounded bg-[var(--ga-accent-solid)] text-white font-semibold">
             <Eye className="w-3.5 h-3.5" />
             Mestre da Sala
           </span>
