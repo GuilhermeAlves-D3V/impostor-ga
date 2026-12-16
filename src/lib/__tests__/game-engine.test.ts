@@ -10,10 +10,12 @@ import {
   getMaxImpostors,
   getNextRotatedModerator,
   isGuessCorrect,
+  isRoomInactive,
   makePairKey,
   normalizeWord,
   resolveLastGuess,
   resolvePostVoteState,
+  ROOM_INACTIVITY_MS,
   sanitizeSettings,
   tallyModeratorElection,
   tallyVotes,
@@ -471,5 +473,30 @@ describe("game-engine", () => {
         seenKeys.add(key);
       }
     }
+  });
+
+  it("flags rooms as inactive after 10 minutes without updates", () => {
+    const now = 1_700_000_000_000;
+    expect(
+      isRoomInactive({ createdAt: now - 5_000, updatedAt: now - 5_000 }, now)
+    ).toBe(false);
+    expect(
+      isRoomInactive(
+        {
+          createdAt: now - ROOM_INACTIVITY_MS - 10_000,
+          updatedAt: now - ROOM_INACTIVITY_MS + 1,
+        },
+        now
+      )
+    ).toBe(false);
+    expect(
+      isRoomInactive(
+        {
+          createdAt: now - ROOM_INACTIVITY_MS - 10_000,
+          updatedAt: now - ROOM_INACTIVITY_MS,
+        },
+        now
+      )
+    ).toBe(true);
   });
 });

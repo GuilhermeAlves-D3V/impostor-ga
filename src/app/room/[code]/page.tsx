@@ -17,8 +17,13 @@ import { Card, CardTitle } from "@/components/ui/Card";
 import { useAuth } from "@/context/AuthContext";
 import { clearActiveRoom, setActiveRoom } from "@/lib/active-room";
 import { getFirebaseDb } from "@/lib/firebase";
-import { applyRoomProfileOverrides } from "@/lib/game-engine";
 import {
+  applyRoomProfileOverrides,
+  isRoomInactive,
+  ROOM_INACTIVITY_MS,
+} from "@/lib/game-engine";
+import {
+  deleteInactiveRoom,
   finalizeModeratorElection,
   finalizeVoting,
   joinRoom,
@@ -43,6 +48,7 @@ export default function RoomPage() {
 
   const [room, setRoom] = useState<RoomDoc | null>(null);
   const [roomMissing, setRoomMissing] = useState(false);
+  const [roomExpired, setRoomExpired] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [secret, setSecret] = useState<PlayerSecret | null>(null);
   const [receipts, setReceipts] = useState<VoteReceiptDoc[]>([]);
@@ -77,8 +83,16 @@ export default function RoomPage() {
         }
         setRoomMissing(false);
         const nextRoom = applyRoomProfileOverrides(snap.data() as RoomDoc);
+        if (isRoomInactive(nextRoom)) {
+          clearActiveRoom();
+          setRoomExpired(true);
+          setRoom(null);
+          deleteInactiveRoom(nextRoom.roomCode);
+          return;
+        }
+        setRoomExpired(false);
         if (nextRoom.playerIds.includes(userId)) {
-          setActiveRoom(nextRoom.roomCode, nextRoom.roomName);
+          setActiveRoom(nextRoom.roomCode, nextRoom.roomName, nextRoom.updatedAt);
         }
         setRoom(nextRoom);
       },
@@ -89,6 +103,26 @@ export default function RoomPage() {
 
     return () => unsub();
   }, [configured, roomCode, userId]);
+
+  // Auto-close room after 10 minutes of zero activity
+  useEffect(() => {
+    if (!room) return;
+    const lastActivity =
+      typeof room.updatedAt === "number" ? room.updatedAt : room.createdAt;
+    const remainingMs = Math.max(
+      0,
+      ROOM_INACTIVITY_MS - Math.max(0, Date.now() - lastActivity)
+    );
+
+    const timer = window.setTimeout(() => {
+      clearActiveRoom();
+      setRoomExpired(true);
+      setRoom(null);
+      deleteInactiveRoom(room.roomCode);
+    }, remainingMs + 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [room]);
 
   // Auto-join if user opened a shared link directly and isn't in the room yet
   useEffect(() => {
@@ -326,6 +360,28 @@ export default function RoomPage() {
         <Loader2 className="w-6 h-6 animate-spin text-[var(--ga-accent)]" />
         <span>A preparar a tua sessão...</span>
       </div>
+    );
+  }
+
+  if (roomExpired) {
+    return (
+      <Card>
+        <div className="flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-[var(--ga-warning)] shrink-0 mt-0.5" />
+          <div>
+            <CardTitle subtitle="Esta sala esteve 10 minutos sem atividade e foi fechada automaticamente.">
+              Sala fechada por inatividade
+            </CardTitle>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-[var(--ga-radius)] bg-[var(--ga-surface-alt)] border border-[var(--ga-border-strong)] hover:border-[var(--ga-accent)] text-xs font-semibold text-[var(--ga-text)] transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              Voltar ao Início
+            </Link>
+          </div>
+        </div>
+      </Card>
     );
   }
 

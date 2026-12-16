@@ -195,6 +195,16 @@ service cloud.firestore {
         request.auth.uid in getRoom(roomCode).data.playerIds;
     }
 
+    function isRoomExpired(roomData) {
+      return (roomData.updatedAt is int && request.time.toMillis() - roomData.updatedAt >= 600000) ||
+        (roomData.updatedAt is timestamp && request.time.toMillis() - roomData.updatedAt.toMillis() >= 600000);
+    }
+
+    function isFreshUpdatedAt(val) {
+      return (val is int && val >= request.time.toMillis() - 300000 && val <= request.time.toMillis() + 300000) ||
+        (val is timestamp && val == request.time);
+    }
+
     // ===============================================================
     // Domain Validators
     // ===============================================================
@@ -717,6 +727,7 @@ service cloud.firestore {
 
       allow create: if isAuthenticated() &&
         isValidRoom(request.resource.data, roomCode) &&
+        isFreshUpdatedAt(request.resource.data.updatedAt) &&
         request.resource.data.roomCode == roomCode &&
         request.resource.data.leaderId == request.auth.uid &&
         request.resource.data.moderatorId == request.auth.uid &&
@@ -727,6 +738,8 @@ service cloud.firestore {
       allow update: if isAuthenticated() &&
         isValidRoom(request.resource.data, roomCode) &&
         areImmutableFieldsUnchanged(['roomCode', 'leaderId', 'createdAt']) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) ||
+          isFreshUpdatedAt(request.resource.data.updatedAt)) &&
         (request.resource.data.status == 'GAME_OVER' || request.resource.data.revealedData == null) &&
         (
           // Case A: Room leader or active moderator updates room state
@@ -777,7 +790,7 @@ service cloud.firestore {
           isUpdatingOwnLobbyProfile(request.auth.uid)
         );
 
-      allow delete: if isAuthenticated() && resource.data.leaderId == request.auth.uid;
+      allow delete: if isAuthenticated() && (resource.data.leaderId == request.auth.uid || isRoomExpired(resource.data));
 
       // 4. Strictly private per-player secret (role & secret word)
       match /secrets/{userId} {

@@ -21,8 +21,10 @@ import {
   DEFAULT_ROOM_SETTINGS,
   generateRoomCode,
   getNextRotatedModerator,
+  isRoomInactive,
   resolveLastGuess,
   resolvePostVoteState,
+  ROOM_INACTIVITY_MS,
   sanitizeSettings,
   shuffleArray,
   tallyModeratorElection,
@@ -47,10 +49,8 @@ function requireDb() {
   return db;
 }
 
-const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
-
 function nextRoomExpiry(): Timestamp {
-  return Timestamp.fromMillis(Date.now() + ROOM_TTL_MS);
+  return Timestamp.fromMillis(Date.now() + ROOM_INACTIVITY_MS);
 }
 
 function createId(): string {
@@ -80,8 +80,13 @@ export async function createRoom(params: CreateRoomParams): Promise<string> {
 
   let roomCode = generateRoomCode();
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const existing = await getDoc(doc(db, "rooms", roomCode));
+    const existingRef = doc(db, "rooms", roomCode);
+    const existing = await getDoc(existingRef);
     if (!existing.exists()) break;
+    if (isRoomInactive(existing.data() as RoomDoc)) {
+      await deleteDoc(existingRef).catch(() => {});
+      break;
+    }
     roomCode = generateRoomCode();
   }
 
@@ -149,17 +154,16 @@ export async function joinRoom(
   }
 
   const room = snap.data() as RoomDoc;
-  if (room.playerIds.includes(userId)) {
-    return roomCode;
+
+  if (isRoomInactive(room)) {
+    await deleteDoc(roomRef).catch(() => {});
+    throw new Error(
+      "Esta sala fechou por inatividade (10 minutos sem atividade)."
+    );
   }
 
-  const expiryMillis =
-    room.expiresAt &&
-    typeof (room.expiresAt as { toMillis?: () => number }).toMillis === "function"
-      ? (room.expiresAt as { toMillis: () => number }).toMillis()
-      : null;
-  if (expiryMillis !== null && expiryMillis < Date.now()) {
-    throw new Error("Esta sala expirou. Pede ao anfitrião para criar uma nova.");
+  if (room.playerIds.includes(userId)) {
+    return roomCode;
   }
 
   if (room.status !== "LOBBY") {
@@ -222,6 +226,11 @@ export async function leaveRoom(
     patch.moderatorId = room.leaderId;
   }
   await updateDoc(roomRef, patch);
+}
+
+export async function deleteInactiveRoom(roomCode: string): Promise<void> {
+  const db = requireDb();
+  await deleteDoc(doc(db, "rooms", roomCode)).catch(() => {});
 }
 
 export async function updatePlayerProfileInRoom(

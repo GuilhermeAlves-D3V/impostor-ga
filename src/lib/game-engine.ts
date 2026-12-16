@@ -17,6 +17,18 @@ import type {
 
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
+export const ROOM_INACTIVITY_MS = 10 * 60 * 1000;
+
+export function isRoomInactive(
+  room: Pick<RoomDoc, "updatedAt" | "createdAt">,
+  now: number = Date.now()
+): boolean {
+  const lastActivity =
+    typeof room.updatedAt === "number" ? room.updatedAt : room.createdAt;
+  if (typeof lastActivity !== "number") return false;
+  return now - lastActivity >= ROOM_INACTIVITY_MS;
+}
+
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   source: "PRESET",
   selectedCategory: "ALL",
