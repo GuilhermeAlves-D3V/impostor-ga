@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
+import { getActiveRoom, type ActiveRoomRef } from "@/lib/active-room";
 import { normalizeWord } from "@/lib/game-engine";
 import { saveCustomDecks } from "@/lib/user-service";
 import type { CustomDeck, WordPair } from "@/types/game";
@@ -21,6 +22,11 @@ export default function DecksPage() {
   const [draftPairs, setDraftPairs] = useState<WordPair[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeRoom, setActiveRoomState] = useState<ActiveRoomRef | null>(null);
+
+  useEffect(() => {
+    setActiveRoomState(getActiveRoom());
+  }, []);
 
   if (!configured) return <FirebaseSetupNotice />;
 
@@ -110,11 +116,11 @@ export default function DecksPage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <Link
-          href="/"
+          href={activeRoom ? `/room/${activeRoom.code}` : "/"}
           className="inline-flex items-center gap-1.5 min-h-[44px] px-3 -ml-2 rounded-[var(--ga-radius)] text-xs font-semibold text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:bg-[var(--ga-surface-alt)] transition-colors"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Voltar
+          {activeRoom ? `Voltar à sala ${activeRoom.code}` : "Voltar"}
         </Link>
         <h1 className="font-display text-lg font-bold">
           Baralhos Personalizados

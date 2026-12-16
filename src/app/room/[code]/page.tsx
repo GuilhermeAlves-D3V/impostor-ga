@@ -15,6 +15,7 @@ import { RoleAssignmentView } from "@/components/room/RoleAssignmentView";
 import { VotingView } from "@/components/room/VotingView";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { useAuth } from "@/context/AuthContext";
+import { clearActiveRoom, setActiveRoom } from "@/lib/active-room";
 import { getFirebaseDb } from "@/lib/firebase";
 import { applyRoomProfileOverrides } from "@/lib/game-engine";
 import {
@@ -69,12 +70,17 @@ export default function RoomPage() {
       doc(db, "rooms", roomCode),
       (snap) => {
         if (!snap.exists()) {
+          clearActiveRoom();
           setRoom(null);
           setRoomMissing(true);
           return;
         }
         setRoomMissing(false);
-        setRoom(applyRoomProfileOverrides(snap.data() as RoomDoc));
+        const nextRoom = applyRoomProfileOverrides(snap.data() as RoomDoc);
+        if (nextRoom.playerIds.includes(userId)) {
+          setActiveRoom(nextRoom.roomCode, nextRoom.roomName);
+        }
+        setRoom(nextRoom);
       },
       () => {
         setRoomError("Não foi possível carregar a sala. Tenta novamente.");
@@ -390,7 +396,10 @@ export default function RoomPage() {
           userDecks={profile.customDecks}
           justJoined={justJoined}
           onDismissJoined={() => setJustJoined(false)}
-          onLeftRoom={() => router.push("/")}
+          onLeftRoom={() => {
+            clearActiveRoom();
+            router.push("/");
+          }}
         />
       );
     case "ROLE_ASSIGNMENT":

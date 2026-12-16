@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -28,6 +28,12 @@ import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
 import { CARTOON_ANIMALS, getAnimalByAvatarUrl } from "@/data/animals";
+import {
+  clearActiveRoom,
+  getActiveRoom,
+  type ActiveRoomRef,
+} from "@/lib/active-room";
+import { updatePlayerProfileInRoom } from "@/lib/room-service";
 import { updateAvatar, updateUsername } from "@/lib/user-service";
 
 export default function StatsPage() {
@@ -60,6 +66,11 @@ export default function StatsPage() {
   const [authBusy, setAuthBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [activeRoom, setActiveRoomState] = useState<ActiveRoomRef | null>(null);
+
+  useEffect(() => {
+    setActiveRoomState(getActiveRoom());
+  }, []);
 
   if (!configured) return <FirebaseSetupNotice />;
 
@@ -81,11 +92,19 @@ export default function StatsPage() {
     setSavedOk(false);
     setError(null);
     try {
-      await updateUsername(
+      const updated = await updateUsername(
         firebaseUser.uid,
         profile.username,
         displayedUsername
       );
+      if (activeRoom) {
+        updatePlayerProfileInRoom(
+          activeRoom.code,
+          firebaseUser.uid,
+          updated,
+          profile.avatarUrl
+        ).catch(() => {});
+      }
       try {
         window.localStorage.setItem(PROFILE_SETUP_STORAGE_KEY, "1");
       } catch {
@@ -103,7 +122,16 @@ export default function StatsPage() {
     if (!firebaseUser || busy) return;
     setError(null);
     try {
-      await updateAvatar(firebaseUser.uid, `animal:${animalId}`);
+      const nextAvatar = `animal:${animalId}`;
+      await updateAvatar(firebaseUser.uid, nextAvatar);
+      if (activeRoom && profile) {
+        updatePlayerProfileInRoom(
+          activeRoom.code,
+          firebaseUser.uid,
+          profile.username,
+          nextAvatar
+        ).catch(() => {});
+      }
       try {
         window.localStorage.setItem(PROFILE_SETUP_STORAGE_KEY, "1");
       } catch {
@@ -151,6 +179,8 @@ export default function StatsPage() {
     clearError();
     try {
       await deleteAccount();
+      clearActiveRoom();
+      setActiveRoomState(null);
       setConfirmDelete(false);
       setUsernameInput(null);
     } catch {
@@ -184,11 +214,11 @@ export default function StatsPage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <Link
-          href="/"
+          href={activeRoom ? `/room/${activeRoom.code}` : "/"}
           className="inline-flex items-center gap-1.5 min-h-[44px] px-3 -ml-2 rounded-[var(--ga-radius)] text-xs font-semibold text-[var(--ga-text-muted)] hover:text-[var(--ga-text)] hover:bg-[var(--ga-surface-alt)] transition-colors"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Voltar
+          {activeRoom ? `Voltar à sala ${activeRoom.code}` : "Voltar"}
         </Link>
         <h1 className="font-display text-lg font-bold">Perfil & Estatísticas</h1>
       </div>

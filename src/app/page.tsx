@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -12,6 +12,7 @@ import {
   Plus,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
@@ -21,6 +22,11 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
+import {
+  clearActiveRoom,
+  getActiveRoom,
+  type ActiveRoomRef,
+} from "@/lib/active-room";
 import { createRoom, joinRoom } from "@/lib/room-service";
 import { updateUsername } from "@/lib/user-service";
 import type { GameMode } from "@/types/game";
@@ -36,6 +42,11 @@ export default function HomePage() {
   const [joinUsername, setJoinUsername] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeRoom, setActiveRoomState] = useState<ActiveRoomRef | null>(null);
+
+  useEffect(() => {
+    setActiveRoomState(getActiveRoom());
+  }, []);
 
   if (!configured) {
     return <FirebaseSetupNotice />;
@@ -115,6 +126,39 @@ export default function HomePage() {
   return (
     <div className="flex flex-col gap-4">
       <PwaInstallBanner />
+      {activeRoom && (
+        <div className="flex items-center justify-between gap-2 rounded-[var(--ga-radius-lg)] bg-[var(--ga-accent-soft)]/55 border border-[var(--ga-accent)] px-3.5 py-2.5">
+          <Link
+            href={`/room/${activeRoom.code}`}
+            className="flex-1 min-w-0 flex items-center justify-between gap-2 min-h-[40px]"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[var(--ga-accent-soft-text)]">
+                Tens uma sala aberta
+              </div>
+              <div className="font-display text-sm font-bold text-[var(--ga-text)] truncate">
+                {activeRoom.name} ·{" "}
+                <span className="font-mono-ga">{activeRoom.code}</span>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ga-accent-soft-text)] shrink-0">
+              Voltar
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              clearActiveRoom();
+              setActiveRoomState(null);
+            }}
+            aria-label="Dispensar atalho da sala"
+            className="inline-flex items-center justify-center w-9 h-9 -mr-1 rounded-[var(--ga-radius)] text-[var(--ga-accent-soft-text)]/80 hover:text-[var(--ga-text)] cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <Link
         href="/stats"
         className="flex items-center justify-between gap-3 rounded-[var(--ga-radius-lg)] bg-[var(--ga-surface)] border border-[var(--ga-border)] hover:border-[var(--ga-accent)] px-3.5 py-2.5 transition-colors"
