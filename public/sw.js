@@ -1,4 +1,4 @@
-const CACHE_NAME = "impostor-ga-v1";
+const CACHE_NAME = "impostor-ga-v2";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/icon.svg",
@@ -41,20 +41,19 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/__/auth/")) return;
 
-  // Network-first for page navigations so live rooms and updates stay fresh
+  // Network-first for page navigations; never cache dynamic /room/* HTML pages
   if (request.mode === "navigate") {
+    const cacheablePage = url.pathname === "/";
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response && response.ok) {
+          if (cacheablePage && response && response.ok) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
           return response;
         })
-        .catch(() =>
-          caches.match(request).then((cached) => cached || caches.match("/"))
-        )
+        .catch(() => caches.match("/"))
     );
     return;
   }

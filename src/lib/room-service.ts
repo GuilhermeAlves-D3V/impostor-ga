@@ -22,6 +22,7 @@ import {
   resolveLastGuess,
   resolvePostVoteState,
   sanitizeSettings,
+  shuffleArray,
   tallyModeratorElection,
   type CustomWordInput,
 } from "@/lib/game-engine";
@@ -89,7 +90,6 @@ export async function createRoom(params: CreateRoomParams): Promise<string> {
     avatarUrl: leaderAvatarUrl ?? null,
     isLeader: true,
     isAlive: true,
-    hasVoted: false,
     turnIndex: 0,
   };
 
@@ -153,7 +153,6 @@ export async function joinRoom(
     avatarUrl: avatarUrl ?? null,
     isLeader: false,
     isAlive: true,
-    hasVoted: false,
     turnIndex: room.players.length,
   };
 
@@ -195,10 +194,47 @@ export async function leaveRoom(
   const myPlayer = room.players.find((p) => p.userId === userId);
   if (!myPlayer) return;
 
-  await updateDoc(roomRef, {
+  const patch: Record<string, unknown> = {
     players: arrayRemove(myPlayer),
     playerIds: arrayRemove(userId),
     updatedAt: Date.now(),
+  };
+  if (room.moderatorId === userId) {
+    patch.moderatorId = room.leaderId;
+  }
+  await updateDoc(roomRef, patch);
+}
+
+export async function updatePlayerProfileInRoom(
+  roomCode: string,
+  userId: string,
+  username: string,
+  avatarUrl: string | null
+): Promise<void> {
+  const db = requireDb();
+  const roomRef = doc(db, "rooms", roomCode);
+  const trimmed = username.trim();
+  if (trimmed.length < 2 || trimmed.length > 32) {
+    throw new Error("O nome deve ter entre 2 e 32 caracteres.");
+  }
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.status !== "LOBBY") return;
+    if (!room.playerIds.includes(userId)) return;
+
+    const nextPlayers = room.players.map((p) =>
+      p.userId === userId
+        ? { ...p, username: trimmed, avatarUrl: avatarUrl ?? null }
+        : p
+    );
+
+    tx.update(roomRef, {
+      players: nextPlayers,
+      updatedAt: Date.now(),
+    });
   });
 }
 
@@ -264,6 +300,7 @@ export async function cancelRoleAssignmentToLobby(
   });
 }
 
+// shortcut: round secret assignment & vote tally run in the moderator's browser on Spark tier (no Cloud Functions); move to Cloud Functions if host anti-cheat is ever required.
 export async function launchRound(params: {
   room: RoomDoc;
   customInput?: CustomWordInput;
@@ -364,7 +401,6 @@ export async function startVoting(room: RoomDoc): Promise<void> {
   batch.update(doc(db, "rooms", room.roomCode), {
     status: "VOTING",
     voteRound: room.voteRound + 1,
-    players: room.players.map((p) => ({ ...p, hasVoted: false })),
     lastRoundBanner: null,
     updatedAt: Date.now(),
   });
@@ -375,13 +411,7 @@ export async function startVoting(room: RoomDoc): Promise<void> {
 export async function startAnotherClueRound(room: RoomDoc): Promise<void> {
   const db = requireDb();
   const aliveIds = room.players.filter((p) => p.isAlive).map((p) => p.userId);
-  const shuffled = [...aliveIds];
-  for (let i = shuffled.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = shuffled[i]!;
-    shuffled[i] = shuffled[j]!;
-    shuffled[j] = tmp;
-  }
+  const shuffled = shuffleArray(aliveIds);
 
   await updateDoc(doc(db, "rooms", room.roomCode), {
     status: "CLUE_ROUND",
@@ -424,52 +454,58 @@ export async function finalizeVoting(roomCode: string): Promise<void> {
   const roomRef = doc(db, "rooms", roomCode);
   const privateRef = doc(db, "rooms", roomCode, "private", "roundState");
 
-  const [roomSnap, privateSnap, votesSnap, receiptsSnap] = await Promise.all([
-    getDoc(roomRef),
-    getDoc(privateRef),
+  const [votesSnap, receiptsSnap] = await Promise.all([
     getDocs(collection(db, "rooms", roomCode, "votes")),
     getDocs(collection(db, "rooms", roomCode, "voteReceipts")),
   ]);
 
-  if (!roomSnap.exists() || !privateSnap.exists()) return;
-  const room = roomSnap.data() as RoomDoc;
-  if (room.status !== "VOTING") return;
+  const committed = await runTransaction(db, async (tx) => {
+    const [roomSnap, privateSnap] = await Promise.all([
+      tx.get(roomRef),
+      tx.get(privateRef),
+    ]);
+    if (!roomSnap.exists() || !privateSnap.exists()) return false;
+    const room = roomSnap.data() as RoomDoc;
+    if (room.status !== "VOTING") return false;
 
-  const privateState = privateSnap.data() as PrivateRoundState;
-  const votes: VoteDoc[] = [];
-  votesSnap.forEach((d) => {
-    const v = d.data() as VoteDoc;
-    if (v.voteRound === room.voteRound) {
-      votes.push(v);
-    }
+    const privateState = privateSnap.data() as PrivateRoundState;
+    const votes: VoteDoc[] = [];
+    votesSnap.forEach((d) => {
+      const v = d.data() as VoteDoc;
+      if (v.voteRound === room.voteRound) {
+        votes.push(v);
+      }
+    });
+
+    const transition = resolvePostVoteState({
+      matchId: room.matchId,
+      roundNumber: room.roundNumber,
+      players: room.players,
+      settings: room.settings,
+      privateState,
+      votes,
+    });
+
+    tx.update(roomRef, {
+      status: transition.nextStatus,
+      roundNumber: transition.nextRoundNumber,
+      players: transition.updatedPlayers,
+      turnOrder: transition.nextTurnOrder,
+      currentTurnIdx: 0,
+      pendingLastGuess: transition.pendingLastGuess,
+      lastRoundBanner: transition.lastRoundBanner,
+      revealedData: transition.revealedData,
+      updatedAt: Date.now(),
+    });
+    return true;
   });
 
-  const transition = resolvePostVoteState({
-    matchId: room.matchId,
-    roundNumber: room.roundNumber,
-    players: room.players,
-    settings: room.settings,
-    privateState,
-    votes,
-  });
+  if (!committed) return;
 
-  const batch = writeBatch(db);
-  votesSnap.forEach((d) => batch.delete(d.ref));
-  receiptsSnap.forEach((d) => batch.delete(d.ref));
-
-  batch.update(roomRef, {
-    status: transition.nextStatus,
-    roundNumber: transition.nextRoundNumber,
-    players: transition.updatedPlayers,
-    turnOrder: transition.nextTurnOrder,
-    currentTurnIdx: 0,
-    pendingLastGuess: transition.pendingLastGuess,
-    lastRoundBanner: transition.lastRoundBanner,
-    revealedData: transition.revealedData,
-    updatedAt: Date.now(),
-  });
-
-  await batch.commit();
+  const cleanup = writeBatch(db);
+  votesSnap.forEach((d) => cleanup.delete(d.ref));
+  receiptsSnap.forEach((d) => cleanup.delete(d.ref));
+  await cleanup.commit().catch(() => {});
 }
 
 export async function submitLastGuess(params: {
@@ -672,7 +708,6 @@ export async function proceedToNextModeratorRound(
     players: room.players.map((p) => ({
       ...p,
       isAlive: true,
-      hasVoted: false,
     })),
     updatedAt: Date.now(),
   });
@@ -700,62 +735,65 @@ export async function submitModVote(params: {
 export async function finalizeModeratorElection(roomCode: string): Promise<void> {
   const db = requireDb();
   const roomRef = doc(db, "rooms", roomCode);
-
-  const [roomSnap, votesSnap] = await Promise.all([
-    getDoc(roomRef),
-    getDocs(collection(db, "rooms", roomCode, "modVotes")),
-  ]);
-
-  if (!roomSnap.exists()) return;
-  const room = roomSnap.data() as RoomDoc;
-  if (room.status !== "MODERATOR_ELECTION") return;
-
-  const votes: ModVoteDoc[] = [];
-  votesSnap.forEach((d) => {
-    const v = d.data() as ModVoteDoc;
-    if (v.matchId === room.matchId) {
-      votes.push(v);
-    }
-  });
-
-  const result = tallyModeratorElection(
-    votes,
-    room.modElectionCandidates,
-    room.playerIds
+  const votesSnap = await getDocs(
+    collection(db, "rooms", roomCode, "modVotes")
   );
 
-  const winnerPlayer = room.players.find((p) => p.userId === result.winnerId);
-  const batch = writeBatch(db);
-  votesSnap.forEach((d) => batch.delete(d.ref));
+  const committed = await runTransaction(db, async (tx) => {
+    const roomSnap = await tx.get(roomRef);
+    if (!roomSnap.exists()) return false;
+    const room = roomSnap.data() as RoomDoc;
+    if (room.status !== "MODERATOR_ELECTION") return false;
 
-  batch.update(roomRef, {
-    moderatorId: result.winnerId,
-    modElectionCandidates: [],
-    status: "ROLE_ASSIGNMENT",
-    roundNumber: 1,
-    voteRound: 0,
-    turnOrder: [],
-    currentTurnIdx: 0,
-    pendingLastGuess: null,
-    revealedData: null,
-    lastRoundBanner: {
-      type: "MODERATOR_ELECTED",
-      eliminatedUserId: null,
-      eliminatedUsername: winnerPlayer?.username ?? null,
-      eliminatedRole: null,
-      message: result.wasTieBreak
-        ? `Empate na eleição! Por sorteio, ${winnerPlayer?.username ?? "Jogador"} foi eleito Moderador.`
-        : `${winnerPlayer?.username ?? "Jogador"} venceu a votação para Moderador!`,
-    },
-    players: room.players.map((p) => ({
-      ...p,
-      isAlive: true,
-      hasVoted: false,
-    })),
-    updatedAt: Date.now(),
+    const votes: ModVoteDoc[] = [];
+    votesSnap.forEach((d) => {
+      const v = d.data() as ModVoteDoc;
+      if (v.matchId === room.matchId) {
+        votes.push(v);
+      }
+    });
+
+    const result = tallyModeratorElection(
+      votes,
+      room.modElectionCandidates,
+      room.playerIds
+    );
+
+    const winnerPlayer = room.players.find((p) => p.userId === result.winnerId);
+
+    tx.update(roomRef, {
+      moderatorId: result.winnerId,
+      modElectionCandidates: [],
+      status: "ROLE_ASSIGNMENT",
+      roundNumber: 1,
+      voteRound: 0,
+      turnOrder: [],
+      currentTurnIdx: 0,
+      pendingLastGuess: null,
+      revealedData: null,
+      lastRoundBanner: {
+        type: "MODERATOR_ELECTED",
+        eliminatedUserId: null,
+        eliminatedUsername: winnerPlayer?.username ?? null,
+        eliminatedRole: null,
+        message: result.wasTieBreak
+          ? `Empate na eleição! Por sorteio, ${winnerPlayer?.username ?? "Jogador"} foi eleito Moderador.`
+          : `${winnerPlayer?.username ?? "Jogador"} venceu a votação para Moderador!`,
+      },
+      players: room.players.map((p) => ({
+        ...p,
+        isAlive: true,
+      })),
+      updatedAt: Date.now(),
+    });
+    return true;
   });
 
-  await batch.commit();
+  if (!committed) return;
+
+  const cleanup = writeBatch(db);
+  votesSnap.forEach((d) => cleanup.delete(d.ref));
+  await cleanup.commit().catch(() => {});
 }
 
 export async function resetToLobby(
@@ -784,7 +822,6 @@ export async function resetToLobby(
     players: players.map((p) => ({
       ...p,
       isAlive: true,
-      hasVoted: false,
     })),
     updatedAt: Date.now(),
   });

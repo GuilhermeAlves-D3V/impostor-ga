@@ -38,7 +38,8 @@ rules_version = '2';
 //   - roundNumber: int (required, 0..1000)
 //   - voteRound: int (required, 0..1000)
 //   - settings: map (required, RoomSettings keys)
-//   - players: list (required, <= 30 items, matches playerIds size)
+//   - players: list (required, <= 30 items, matches playerIds size; RoomPlayer maps:
+//                    userId, username, avatarUrl, isLeader, isAlive, turnIndex, optional hasVoted)
 //   - playerIds: list (required, <= 30 items)
 //   - turnOrder: list (required, <= 30 items)
 //   - currentTurnIdx: int (required, 0..30)
@@ -465,21 +466,94 @@ service cloud.firestore {
         isValidTimestampOrMillis(data.updatedAt);
     }
 
+    function isValidRoomPlayer(player) {
+      return player is map &&
+        player.keys().hasAll([
+          'userId',
+          'username',
+          'avatarUrl',
+          'isLeader',
+          'isAlive',
+          'turnIndex'
+        ]) &&
+        player.keys().hasOnly([
+          'userId',
+          'username',
+          'avatarUrl',
+          'isLeader',
+          'isAlive',
+          'turnIndex',
+          'hasVoted'
+        ]) &&
+        isValidString(player.userId, 1, 128) &&
+        isValidString(player.username, 2, 32) &&
+        isValidNullableString(player.avatarUrl, 2048) &&
+        player.isLeader is bool &&
+        player.isAlive is bool &&
+        player.turnIndex is int &&
+        player.turnIndex >= -1 &&
+        player.turnIndex <= 30 &&
+        (!('hasVoted' in player) || player.hasVoted is bool);
+    }
+
     function isJoiningLobby(uid) {
+      let added = request.resource.data.players.removeAll(resource.data.players);
+      let removed = resource.data.players.removeAll(request.resource.data.players);
       return !(uid in resource.data.playerIds) &&
         uid in request.resource.data.playerIds &&
         request.resource.data.playerIds.size() == resource.data.playerIds.size() + 1 &&
         request.resource.data.players.size() == resource.data.players.size() + 1 &&
-        request.resource.data.playerIds.hasAll(resource.data.playerIds);
+        request.resource.data.playerIds.hasAll(resource.data.playerIds) &&
+        added.size() == 1 &&
+        removed.size() == 0 &&
+        isValidRoomPlayer(added[0]) &&
+        added[0].userId == uid &&
+        added[0].isLeader == false &&
+        added[0].isAlive == true;
     }
 
     function isLeavingLobby(uid) {
+      let added = request.resource.data.players.removeAll(resource.data.players);
+      let removed = resource.data.players.removeAll(request.resource.data.players);
       return uid in resource.data.playerIds &&
         !(uid in request.resource.data.playerIds) &&
         uid != resource.data.leaderId &&
         request.resource.data.playerIds.size() == resource.data.playerIds.size() - 1 &&
         request.resource.data.players.size() == resource.data.players.size() - 1 &&
-        resource.data.playerIds.hasAll(request.resource.data.playerIds);
+        resource.data.playerIds.hasAll(request.resource.data.playerIds) &&
+        removed.size() == 1 &&
+        added.size() == 0 &&
+        removed[0] is map &&
+        'userId' in removed[0] &&
+        removed[0].userId == uid;
+    }
+
+    function isUpdatingOwnLobbyProfile(uid) {
+      let added = request.resource.data.players.removeAll(resource.data.players);
+      let removed = resource.data.players.removeAll(request.resource.data.players);
+      return resource.data.status == 'LOBBY' &&
+        request.resource.data.status == 'LOBBY' &&
+        uid in resource.data.playerIds &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'players',
+          'updatedAt'
+        ]) &&
+        request.resource.data.players.size() == resource.data.players.size() &&
+        (
+          (added.size() == 0 && removed.size() == 0) ||
+          (
+            added.size() == 1 &&
+            removed.size() == 1 &&
+            removed[0] is map &&
+            removed[0].keys().hasAll(['userId', 'isLeader', 'isAlive', 'turnIndex']) &&
+            isValidRoomPlayer(added[0]) &&
+            added[0].userId == uid &&
+            removed[0].userId == uid &&
+            added[0].isLeader == removed[0].isLeader &&
+            added[0].isAlive == removed[0].isAlive &&
+            added[0].turnIndex == removed[0].turnIndex
+          )
+        );
     }
 
     function isValidPlayerSecret(data) {
@@ -673,12 +747,27 @@ service cloud.firestore {
           (
             resource.data.status == 'LOBBY' &&
             request.resource.data.status == 'LOBBY' &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'players',
-              'playerIds',
-              'updatedAt'
-            ]) &&
-            (isJoiningLobby(request.auth.uid) || isLeavingLobby(request.auth.uid))
+            (
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'players',
+                  'playerIds',
+                  'updatedAt'
+                ]) &&
+                (isJoiningLobby(request.auth.uid) || isLeavingLobby(request.auth.uid))
+              ) ||
+              (
+                request.auth.uid == resource.data.moderatorId &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'players',
+                  'playerIds',
+                  'moderatorId',
+                  'updatedAt'
+                ]) &&
+                request.resource.data.moderatorId == resource.data.leaderId &&
+                isLeavingLobby(request.auth.uid)
+              )
+            )
           ) ||
 
           // Case C: Active speaker advances turn in CLUE_ROUND
@@ -692,7 +781,10 @@ service cloud.firestore {
               'updatedAt'
             ]) &&
             request.resource.data.currentTurnIdx == resource.data.currentTurnIdx + 1
-          )
+          ) ||
+
+          // Case D: Player in LOBBY updates own mini-profile (username / avatarUrl)
+          isUpdatingOwnLobbyProfile(request.auth.uid)
         );
 
       allow delete: if isAuthenticated() && resource.data.leaderId == request.auth.uid;

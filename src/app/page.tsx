@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
+import { PROFILE_SETUP_STORAGE_KEY } from "@/components/room/MiniProfileModal";
 import { PwaInstallBanner } from "@/components/PwaManager";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
@@ -90,6 +91,11 @@ export default function HomePage() {
           profile.username,
           trimmedInput
         );
+        try {
+          window.localStorage.setItem(PROFILE_SETUP_STORAGE_KEY, "1");
+        } catch {
+          // ignore
+        }
       }
       const code = await joinRoom(
         joinCode,

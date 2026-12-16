@@ -48,6 +48,7 @@ export default function RoomPage() {
   const [myVoteTargetId, setMyVoteTargetId] = useState<string | null>(null);
   const [modNominations, setModNominations] = useState<ModNominationDoc[]>([]);
   const [modVotes, setModVotes] = useState<ModVoteDoc[]>([]);
+  const [justJoined, setJustJoined] = useState(false);
 
   const autoJoinAttemptedRef = useRef<string | null>(null);
   const voteFinalizeLockRef = useRef<string | null>(null);
@@ -92,11 +93,17 @@ export default function RoomPage() {
     if (autoJoinAttemptedRef.current === attemptKey) return;
     autoJoinAttemptedRef.current = attemptKey;
 
-    joinRoom(room.roomCode, userId, username, avatarUrl).catch((err) => {
-      setRoomError(
-        err instanceof Error ? err.message : "Não foi possível entrar na sala."
-      );
-    });
+    joinRoom(room.roomCode, userId, username, avatarUrl)
+      .then(() => {
+        setJustJoined(true);
+      })
+      .catch((err) => {
+        setRoomError(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível entrar na sala."
+        );
+      });
   }, [avatarUrl, profile, room, userId, username]);
 
   // Subscribe to player's own private secret
@@ -214,7 +221,11 @@ export default function RoomPage() {
 
   // Moderator auto-tally when all alive players have voted
   useEffect(() => {
-    if (!room || !userId || room.moderatorId !== userId) return;
+    if (!room || !userId) return;
+    const voteAuthorityId = room.playerIds.includes(room.moderatorId)
+      ? room.moderatorId
+      : room.leaderId;
+    if (voteAuthorityId !== userId) return;
     if (room.status !== "VOTING") return;
 
     const aliveIds = room.players.filter((p) => p.isAlive).map((p) => p.userId);
@@ -270,10 +281,13 @@ export default function RoomPage() {
     return () => unsub();
   }, [configured, room, userId]);
 
-  // Authority auto-finalizes MODERATOR_ELECTION once all room players have voted
+  // Single authority auto-finalizes MODERATOR_ELECTION once all room players have voted
   useEffect(() => {
     if (!room || !userId) return;
-    if (room.leaderId !== userId && room.moderatorId !== userId) return;
+    const electionAuthorityId = room.playerIds.includes(room.moderatorId)
+      ? room.moderatorId
+      : room.leaderId;
+    if (electionAuthorityId !== userId) return;
     if (room.status !== "MODERATOR_ELECTION") return;
     if (room.playerIds.length === 0) return;
 
@@ -367,7 +381,11 @@ export default function RoomPage() {
         <LobbyView
           room={room}
           currentUserId={firebaseUser.uid}
+          currentUsername={profile.username}
+          currentAvatarUrl={profile.avatarUrl}
           userDecks={profile.customDecks}
+          justJoined={justJoined}
+          onDismissJoined={() => setJustJoined(false)}
           onLeftRoom={() => router.push("/")}
         />
       );
@@ -386,6 +404,7 @@ export default function RoomPage() {
     case "VOTING":
       return (
         <VotingView
+          key={room.voteRound}
           room={room}
           currentUserId={firebaseUser.uid}
           receipts={receipts}
@@ -407,6 +426,7 @@ export default function RoomPage() {
     case "MODERATOR_ELECTION":
       return (
         <ModeratorElectionView
+          key={room.matchId}
           room={room}
           currentUserId={firebaseUser.uid}
           modVotes={modVotes}

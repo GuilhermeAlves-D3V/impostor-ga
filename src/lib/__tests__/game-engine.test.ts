@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generateRandomAnimalIdentity } from "@/data/animals";
+import { PRESET_WORD_PAIRS, WORD_CATEGORIES } from "@/data/wordPairs";
 import {
   DEFAULT_ROOM_SETTINGS,
   assignRoundRoles,
@@ -9,6 +10,7 @@ import {
   getMaxImpostors,
   getNextRotatedModerator,
   isGuessCorrect,
+  makePairKey,
   normalizeWord,
   resolveLastGuess,
   resolvePostVoteState,
@@ -26,7 +28,6 @@ function makePlayers(count: number): RoomPlayer[] {
     avatarUrl: `animal:fox`,
     isLeader: idx === 0,
     isAlive: true,
-    hasVoted: false,
     turnIndex: idx,
   }));
 }
@@ -444,5 +445,31 @@ describe("game-engine", () => {
       currentWinStreak: 3,
       bestWinStreak: 3,
     });
+  });
+
+  it("ships rich built-in word decks with valid unique civil/impostor pairs", () => {
+    expect(WORD_CATEGORIES.length).toBeGreaterThanOrEqual(16);
+    expect(PRESET_WORD_PAIRS.length).toBeGreaterThanOrEqual(350);
+
+    const seenKeys = new Set<string>();
+    const seenIds = new Set<string>();
+
+    for (const cat of WORD_CATEGORIES) {
+      expect(seenIds.has(cat.id)).toBe(false);
+      seenIds.add(cat.id);
+      expect(cat.pairs.length).toBeGreaterThanOrEqual(20);
+
+      for (const pair of cat.pairs) {
+        const civilNorm = normalizeWord(pair.civil);
+        const impostorNorm = normalizeWord(pair.impostor);
+        expect(civilNorm.length).toBeGreaterThan(0);
+        expect(impostorNorm.length).toBeGreaterThan(0);
+        expect(civilNorm).not.toBe(impostorNorm);
+
+        const key = makePairKey(pair);
+        expect(seenKeys.has(key)).toBe(false);
+        seenKeys.add(key);
+      }
+    }
   });
 });

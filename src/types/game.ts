@@ -74,7 +74,6 @@ export interface RoomPlayer {
   avatarUrl: string | null;
   isLeader: boolean;
   isAlive: boolean;
-  hasVoted: boolean;
   turnIndex: number;
 }
 

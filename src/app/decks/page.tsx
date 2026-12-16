@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
+import { normalizeWord } from "@/lib/game-engine";
 import { saveCustomDecks } from "@/lib/user-service";
 import type { CustomDeck, WordPair } from "@/types/game";
 
@@ -38,6 +39,10 @@ export default function DecksPage() {
       setError("Preenche a palavra dos Civis e a palavra do Impostor.");
       return;
     }
+    if (normalizeWord(civil) === normalizeWord(impostor)) {
+      setError("A palavra do Impostor deve ser diferente da palavra dos Civis.");
+      return;
+    }
     setError(null);
     setDraftPairs((prev) => [...prev, { civil, impostor }]);
     setCivilWord("");
@@ -47,6 +52,10 @@ export default function DecksPage() {
   async function handleSaveDeck(e: FormEvent) {
     e.preventDefault();
     if (!firebaseUser || !profile) return;
+    if (profile.customDecks.length >= 50) {
+      setError("Atingiste o limite máximo de 50 baralhos personalizados.");
+      return;
+    }
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setError("Dá um título ao baralho.");

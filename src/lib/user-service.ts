@@ -1,5 +1,5 @@
 import type { User } from "firebase/auth";
-import { doc, getDoc, runTransaction, updateDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction, setDoc, updateDoc } from "firebase/firestore";
 import { generateRandomAnimalIdentity } from "@/data/animals";
 import { getFirebaseDb } from "@/lib/firebase";
 import { computeNextUserStats } from "@/lib/game-engine";
@@ -19,10 +19,6 @@ const EMPTY_STATS: UserStats = {
   currentWinStreak: 0,
   bestWinStreak: 0,
 };
-
-function normalizeUsernameKey(username: string): string {
-  return username.trim().toLowerCase();
-}
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const db = getFirebaseDb();
@@ -49,10 +45,12 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       typeof data.stats?.currentWinStreak !== "number" ||
       typeof data.stats?.bestWinStreak !== "number" ||
       !data.avatarUrl ||
+      !data.username ||
       (user.email && !data.email);
 
     if (needsMigration) {
       await updateDoc(userRef, {
+        username: resolvedUsername,
         stats: mergedStats,
         avatarUrl: resolvedAvatar,
         email: data.email || user.email || "",
@@ -93,35 +91,13 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     recordedMatchIds: [],
   };
 
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(userRef);
-    if (snap.exists()) return;
-
-    const key = normalizeUsernameKey(candidate);
-    const unameRef = doc(db, "usernames", key);
-    const unameSnap = await tx.get(unameRef);
-
-    let finalUsername = candidate;
-    let finalKey = key;
-
-    if (unameSnap.exists() && unameSnap.data()?.uid !== user.uid) {
-      finalUsername = `${candidate.slice(0, 22)}_${user.uid.slice(0, 4)}`;
-      finalKey = normalizeUsernameKey(finalUsername);
-    }
-
-    const finalUnameRef = doc(db, "usernames", finalKey);
-    profile.username = finalUsername;
-
-    tx.set(finalUnameRef, { uid: user.uid });
-    tx.set(userRef, profile);
-  });
-
+  await setDoc(userRef, profile);
   return profile;
 }
 
 export async function updateUsername(
   userId: string,
-  currentUsername: string,
+  _currentUsername: string,
   nextUsername: string
 ): Promise<string> {
   const db = getFirebaseDb();
@@ -132,37 +108,7 @@ export async function updateUsername(
     throw new Error("O nome deve ter entre 2 e 32 caracteres.");
   }
 
-  if (trimmed === currentUsername.trim()) {
-    return trimmed;
-  }
-
-  const nextKey = normalizeUsernameKey(trimmed);
-  const currentKey = normalizeUsernameKey(currentUsername);
-
-  await runTransaction(db, async (tx) => {
-    const userRef = doc(db, "users", userId);
-    const nextNameRef = doc(db, "usernames", nextKey);
-    const nextNameSnap = await tx.get(nextNameRef);
-
-    if (nextNameSnap.exists() && nextNameSnap.data()?.uid !== userId) {
-      throw new Error("Este nome de jogador já está em uso.");
-    }
-
-    if (currentKey && currentKey !== nextKey) {
-      const oldNameRef = doc(db, "usernames", currentKey);
-      const oldNameSnap = await tx.get(oldNameRef);
-      if (oldNameSnap.exists() && oldNameSnap.data()?.uid === userId) {
-        tx.delete(oldNameRef);
-      }
-    }
-
-    if (!nextNameSnap.exists()) {
-      tx.set(nextNameRef, { uid: userId });
-    }
-
-    tx.update(userRef, { username: trimmed });
-  });
-
+  await updateDoc(doc(db, "users", userId), { username: trimmed });
   return trimmed;
 }
 
@@ -173,6 +119,27 @@ export async function updateAvatar(
   const db = getFirebaseDb();
   if (!db) throw new Error("Firebase não configurado.");
   await updateDoc(doc(db, "users", userId), { avatarUrl });
+}
+
+export async function updateProfileIdentity(
+  userId: string,
+  nextUsername: string,
+  avatarUrl: string | null
+): Promise<{ username: string; avatarUrl: string | null }> {
+  const db = getFirebaseDb();
+  if (!db) throw new Error("Firebase não configurado.");
+
+  const trimmed = nextUsername.trim();
+  if (trimmed.length < 2 || trimmed.length > 32) {
+    throw new Error("O nome deve ter entre 2 e 32 caracteres.");
+  }
+
+  await updateDoc(doc(db, "users", userId), {
+    username: trimmed,
+    avatarUrl,
+  });
+
+  return { username: trimmed, avatarUrl };
 }
 
 export async function updateUserEmail(

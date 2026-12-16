@@ -370,7 +370,6 @@ export function assignRoundRoles(
     return {
       ...player,
       isAlive: !isMod,
-      hasVoted: false,
       turnIndex: turnIndexMap.get(player.userId) ?? -1,
     };
   });
@@ -594,7 +593,6 @@ export function resolvePostVoteState(
     players.map((p) => ({
       ...p,
       isAlive: p.userId === eliminatedId ? false : p.isAlive,
-      hasVoted: false,
     }));
 
   if (privateState.chaosEvent === "ALL_IMPOSTORS") {
@@ -902,7 +900,7 @@ export function resolveLastGuess(
   return {
     nextStatus: "CLUE_ROUND",
     nextRoundNumber: roundNumber + 1,
-    updatedPlayers: players.map((p) => ({ ...p, hasVoted: false })),
+    updatedPlayers: players,
     nextTurnOrder,
     pendingLastGuess: null,
     lastRoundBanner: {

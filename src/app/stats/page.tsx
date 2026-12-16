@@ -20,6 +20,7 @@ import {
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { FirebaseSetupNotice } from "@/components/FirebaseSetupNotice";
 import { GoogleIcon } from "@/components/GoogleIcon";
+import { PROFILE_SETUP_STORAGE_KEY } from "@/components/room/MiniProfileModal";
 import { usePwaInstall } from "@/components/PwaManager";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
@@ -81,6 +82,11 @@ export default function StatsPage() {
         profile.username,
         displayedUsername
       );
+      try {
+        window.localStorage.setItem(PROFILE_SETUP_STORAGE_KEY, "1");
+      } catch {
+        // ignore
+      }
       setSavedOk(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao atualizar nome.");
@@ -94,6 +100,11 @@ export default function StatsPage() {
     setError(null);
     try {
       await updateAvatar(firebaseUser.uid, `animal:${animalId}`);
+      try {
+        window.localStorage.setItem(PROFILE_SETUP_STORAGE_KEY, "1");
+      } catch {
+        // ignore
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao mudar avatar.");
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, CheckCircle2, SkipForward, Vote } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { Button } from "@/components/ui/Button";
@@ -41,6 +41,12 @@ export function VotingView({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (myVoteTargetId) {
+      setSelectedTarget((prev) => prev ?? myVoteTargetId);
+    }
+  }, [myVoteTargetId]);
 
   async function handleConfirmVote() {
     if (!canVote || !selectedTarget || busy) return;

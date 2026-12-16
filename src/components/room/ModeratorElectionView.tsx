@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, CheckCircle2, Crown, Vote } from "lucide-react";
 import { AnimalAvatar } from "@/components/AnimalAvatar";
 import { Button } from "@/components/ui/Button";
@@ -32,6 +32,12 @@ export function ModeratorElectionView({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (myVote?.candidateId) {
+      setSelectedCandidate((prev) => prev ?? myVote.candidateId);
+    }
+  }, [myVote?.candidateId]);
 
   const candidates = room.modElectionCandidates
     .map((id) => room.players.find((p) => p.userId === id))

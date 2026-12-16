@@ -44,7 +44,6 @@ interface AuthContextValue {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (email: string, password: string) => Promise<void>;
-  signInAsGuest: () => Promise<void>;
   signOut: () => Promise<void>;
   clearError: () => void;
 }
@@ -59,7 +58,6 @@ const AuthContext = createContext<AuthContextValue>({
   signInWithGoogle: async () => {},
   signInWithEmail: async () => {},
   registerWithEmail: async () => {},
-  signInAsGuest: async () => {},
   signOut: async () => {},
   clearError: () => {},
 });
@@ -96,6 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const configured = isFirebaseConfigured();
   const [loading, setLoading] = useState(configured);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isGuest, setIsGuest] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -134,6 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         setFirebaseUser(null);
+        setIsGuest(true);
         setProfile(null);
         if (!autoGuestInFlightRef.current) {
           autoGuestInFlightRef.current = true;
@@ -150,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       setFirebaseUser(user);
+      setIsGuest(Boolean(user.isAnonymous));
 
       try {
         const ensured = await ensureUserProfile(user);
@@ -197,7 +198,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (result.user.email) {
             await updateUserEmail(result.user.uid, result.user.email);
           }
-          setFirebaseUser(auth.currentUser);
+          setFirebaseUser(result.user);
+          setIsGuest(Boolean(result.user.isAnonymous));
           return;
         } catch (linkErr) {
           const code = (linkErr as { code?: string })?.code ?? "";
@@ -272,7 +274,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const cred = EmailAuthProvider.credential(cleanEmail, password);
           const linked = await linkWithCredential(auth.currentUser, cred);
           await updateUserEmail(linked.user.uid, cleanEmail);
-          setFirebaseUser(auth.currentUser);
+          setFirebaseUser(linked.user);
+          setIsGuest(Boolean(linked.user.isAnonymous));
           return;
         }
         await createUserWithEmailAndPassword(auth, cleanEmail, password);
@@ -283,18 +286,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     []
   );
-
-  const signInAsGuest = useCallback(async () => {
-    const auth = getFirebaseAuth();
-    if (!auth) return;
-    setAuthError(null);
-    try {
-      await signInAnonymously(auth);
-    } catch (err) {
-      setAuthError(formatAuthError(err));
-      throw err;
-    }
-  }, []);
 
   const signOut = useCallback(async () => {
     const auth = getFirebaseAuth();
@@ -312,12 +303,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         firebaseUser,
         profile,
-        isGuest: Boolean(firebaseUser?.isAnonymous),
+        isGuest,
         authError,
         signInWithGoogle,
         signInWithEmail,
         registerWithEmail,
-        signInAsGuest,
         signOut,
         clearError,
       }}
